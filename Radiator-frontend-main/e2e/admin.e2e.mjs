@@ -78,7 +78,7 @@ await page.route("http://localhost:5000/**", async (route) => {
       if (b.enabled && b.phoneNumberId === "BAD") return json({ success: false, message: "Invalid OAuth access token (code 190)" }, 400);
       const prev = waStore[id];
       waStore[id] = { ...(prev || {}), enabled: b.enabled, numberType: b.numberType, phoneNumberId: b.phoneNumberId, wabaId: b.wabaId, token: b.accessToken || prev?.token || "", enabledAt: prev?.enabledAt || (b.enabled ? now : null),
-        templates: prev?.templates || { bill_document: { status: "APPROVED" }, payment_receipt: { status: "PENDING" }, owner_daily_summary: { status: "REJECTED", reason: "Variable at the start" }, payment_receipt_document: { status: "MISSING" } } };
+        templates: prev?.templates || { bill_document: { status: "APPROVED" }, payment_receipt: { status: "PENDING" }, owner_daily_summary: { status: "REJECTED", reason: "Variable at the start" }, payment_receipt_document: { status: "MISSING", reason: "Template body has too many variables" } } };
       byId(id).whatsappEnabled = !!b.enabled;
       return json({ success: true, message: "Saved", account: view(waStore[id]) });
     }
@@ -211,7 +211,7 @@ await page.getByText("Verified name").first().waitFor({ timeout: 10000 });
 const putBody = waPuts[waPuts.length - 1];
 ok("admin: Enable sends all details once", putBody.enabled === true && putBody.phoneNumberId === "1111" && putBody.wabaId === "2222" && putBody.accessToken === SECRET_TOKEN && putBody.numberType === "new");
 ok("admin: status shows number, verified name and per-template badges", /\+91 98765 43210/.test(await dialogText()) && /Velu Engineering/.test(await dialogText())
-  && /Bill \/ challan APPROVED/.test(await dialogText()) && /Payment receipt PENDING/.test(await dialogText()) && /MISSING/.test(await dialogText()) && /REJECTED/.test(await dialogText()) && /Variable at the start/.test(await dialogText())
+  && /Bill \/ challan APPROVED/.test(await dialogText()) && /Payment receipt PENDING/.test(await dialogText()) && /MISSING/.test(await dialogText()) && /REJECTED/.test(await dialogText()) && /Variable at the start/.test(await dialogText()) && /too many variables/.test(await dialogText())
   && /A message type sends only after its template is approved/.test(await dialogText()));
 ok("admin: usage counts render by kind with a total", /Bills\s*12 sent, 1 failed/.test(await dialogText()) && /Receipts\s*7 sent, 0 failed/.test(await dialogText()) && /Total\s*22 sent, 3 failed/.test(await dialogText()), (await dialogText()).slice(-300));
 const html = await page.getByRole("dialog").innerHTML();

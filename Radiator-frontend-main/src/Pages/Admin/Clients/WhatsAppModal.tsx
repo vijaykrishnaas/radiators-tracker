@@ -33,7 +33,7 @@ const TemplateList: React.FC<{ templates: WhatsAppTemplates }> = ({ templates })
             <li key={name} className="d-flex flex-wrap align-items-center gap-2">
                 <span className="flex-grow-1">{TEMPLATE_LABELS[name] || name}</span>
                 <Badge tone={STATUS_TONE[t.status] || "neutral"} dot>{t.status}</Badge>
-                {t.status === "REJECTED" && t.reason && <span className="t-sm t-muted w-100">{t.reason}</span>}
+                {(t.status === "REJECTED" || t.status === "MISSING") && t.reason && <span className="t-sm t-muted w-100">{t.reason}</span>}
             </li>
         ))}
     </ul>
