@@ -21,7 +21,7 @@ test("every page fills in the operator's details, escaped, with no placeholder l
 test("without an email or address those lines are left out, and the app name stands in for the operator", () => {
   const html = renderLegalPage("privacy.html", {});
   assert.doesNotMatch(html, /mailto:|\{\{|<!--IF_/);
-  assert.match(html, /operated by <strong>Radiators Tracker<\/strong>\./);
+  assert.match(html, /operated by <strong>Shop Billing<\/strong>\./);
 });
 
 test("the privacy policy covers WhatsApp, Meta sharing and deletion", () => {

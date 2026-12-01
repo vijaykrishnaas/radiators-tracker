@@ -113,7 +113,8 @@ const sumOf = (rows, key) => (rows || []).reduce((s, r) => s + Number(r?.[key] |
 export function describeBill(vertical, d) {
   let customer; let ref; let phone; let total; let balance;
   if (vertical === "engineering") {
-    customer = d.vehicleNo; ref = `Bill ${d.billNo}`; phone = d.phone; total = d.netTotal; balance = d.balance;
+    // Engineering bills have no customer name, and their bill number is not shown to customers: name the vehicle instead.
+    customer = ""; ref = `Bill for ${String(d.vehicleNo || "").toUpperCase()}`; phone = d.phone; total = d.netTotal; balance = d.balance;
   } else if (vertical === "tyre") {
     customer = d.customerName; ref = `Challan ${d.billNo}`; phone = d.phoneNumber; total = d.payableTotal; balance = d.pendingAmount;
   } else {
@@ -146,7 +147,8 @@ export async function sendBill(clientId, vertical, billId, pdfBuffer, { updated 
   const bill = await loadBill(clientId, vertical, billId);
   const { company } = await waSettings(clientId);
   const d = describeBill(vertical, bill);
-  const word = updated ? "updated bill" : vertical === "tyre" ? "delivery challan" : "bill";
+  const doc = vertical === "tyre" ? "delivery challan" : "bill";
+  const word = updated ? `updated ${doc}` : doc;
   const r = await prepare(account, {
     clientId, kind: updated ? "bill_update" : "bill", refType: vertical, refId: String(billId), template: "bill_document",
     rawPhone: d.phone, actor, filename: `${d.ref.replace(/[^\w.-]+/g, "_")}.pdf`,

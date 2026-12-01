@@ -431,7 +431,11 @@ router.post("/clients/:id/whatsapp/test", async (req, res, next) => {
   }
 });
 
-// Creates the templates the provider doesn't have yet, then syncs every template's approval status.
+// Creates the templates the provider doesn't have yet, updates the wording of ones that changed here since they were
+// approved (or rejected), then syncs every template's approval status.
+const EDITABLE = new Set(["APPROVED", "REJECTED", "PAUSED"]);
+const bodyTextOf = (def) => def.components.find((c) => c.type === "BODY")?.text || "";
+
 router.post("/clients/:id/whatsapp/templates", async (req, res, next) => {
   try {
     const client = await waClient(req, res);
@@ -440,27 +444,44 @@ router.post("/clients/:id/whatsapp/templates", async (req, res, next) => {
     if (!account?.wabaId || !account.secretsEnc?.token) throw vErr("Save the WhatsApp details first");
     const p = getProvider(account.provider || "meta");
     const ctx = accountContext(account);
-    const have = new Set((await p.listTemplates(ctx)).map((t) => t.name));
+    const existing = new Map((await p.listTemplates(ctx)).map((t) => [t.name, t]));
+    const current = templateDefs("");
+    const toCreate = TEMPLATE_NAMES.filter((n) => !existing.has(n));
+    // A template still in review can't be edited: its new wording goes in on a later sync, after Meta's decision.
+    const toEdit = TEMPLATE_NAMES.filter((n) => {
+      const t = existing.get(n);
+      return t?.id && t.bodyText && EDITABLE.has(t.status) && t.bodyText !== bodyTextOf(current[n]);
+    });
     const problems = {};
-    // Document templates are approved against a sample PDF: upload one through the app when they still need creating.
+    // Document templates are approved against a sample PDF: upload one through the app when one is created or edited.
     let sampleHandle = process.env.WHATSAPP_SAMPLE_DOC_HANDLE || "";
-    if (!sampleHandle && DOC_TEMPLATES.some((n) => !have.has(n))) {
+    const docWork = DOC_TEMPLATES.filter((n) => toCreate.includes(n) || toEdit.includes(n));
+    if (!sampleHandle && docWork.length) {
       if (!ctx.appId) {
-        for (const n of DOC_TEMPLATES) if (!have.has(n)) problems[n] = "Add the App ID (Meta app › App settings › Basic) so a sample PDF can be uploaded for approval";
+        for (const n of docWork) problems[n] = "Add the App ID (Meta app › App settings › Basic) so a sample PDF can be uploaded for approval";
       } else {
-        try { sampleHandle = await p.uploadSampleHandle(ctx, samplePdf()); } catch (e) { for (const n of DOC_TEMPLATES) if (!have.has(n)) problems[n] = e.message; }
+        try { sampleHandle = await p.uploadSampleHandle(ctx, samplePdf()); } catch (e) { for (const n of docWork) problems[n] = e.message; }
       }
     }
     const defs = templateDefs(sampleHandle);
-    for (const name of TEMPLATE_NAMES) {
-      if (have.has(name) || problems[name]) continue;
-      try { await p.createTemplate(ctx, defs[name]); } catch (e) { problems[name] = e.message; }
+    const created = [];
+    const edited = [];
+    for (const name of toCreate) {
+      if (problems[name]) continue;
+      try { await p.createTemplate(ctx, defs[name]); created.push(name); } catch (e) { problems[name] = e.message; }
+    }
+    for (const name of toEdit) {
+      if (problems[name]) continue;
+      try { await p.editTemplate(ctx, existing.get(name).id, defs[name]); edited.push(name); } catch (e) { problems[name] = `New wording not accepted: ${e.message}`; }
     }
     const templates = {};
     for (const t of await p.listTemplates(ctx)) if (TEMPLATE_NAMES.includes(t.name)) templates[t.name] = { status: t.status, reason: t.reason || "" };
-    for (const [name, reason] of Object.entries(problems)) if (!templates[name]) templates[name] = { status: "MISSING", reason };
+    for (const [name, reason] of Object.entries(problems)) {
+      if (!templates[name]) templates[name] = { status: "MISSING", reason };
+      else if (!templates[name].reason) templates[name].reason = reason; // e.g. Meta refused an edit: the template keeps its status
+    }
     const saved = await saveAccount(client._id, { templates });
-    await waAudit(req, client, "whatsapp.templates", { created: TEMPLATE_NAMES.filter((n) => !have.has(n) && !problems[n]) });
+    await waAudit(req, client, "whatsapp.templates", { created, edited });
     res.json({ success: true, templates: maskedAccount(saved).templates });
   } catch (error) {
     next(error);

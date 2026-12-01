@@ -5,7 +5,7 @@ import * as meta from "./meta.js";
 //   uploadDocument(ctx, buffer, filename) -> mediaId
 //   sendTemplate(ctx, to, name, lang, components) -> providerMessageId
 //   sendText(ctx, to, body) -> providerMessageId
-//   createTemplate(ctx, def) / listTemplates(ctx) -> [{ name, status, reason }]
+//   createTemplate(ctx, def) / editTemplate(ctx, id, def) / listTemplates(ctx) -> [{ id, name, status, reason, bodyText }]
 //   verifyWebhook(ctx, rawBody, signatureHeader) -> boolean
 //   parseWebhook(json) -> { statuses: [{ id, status, errorText, timestamp }], inbound: [{ from, phoneNumberId }] }
 // Errors carry .statusCode (400) and .retryable (network / 5xx / 429).

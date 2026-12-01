@@ -505,3 +505,38 @@ test("send limit: more than 30 sends a minute from one company are refused with 
   const otherToken = jwt.sign({ sub: "u2", userId: "admin", role: "admin", clientId: String(OTHER), code: "two" }, process.env.JWT_SECRET);
   assert.equal((await api("POST", "/whatsapp/test", { token: otherToken })).status, 200);
 });
+
+test("templates: an approved template with older wording gets the new wording; one still in review is left until Meta decides", async () => {
+  await fresh();
+  await dao.saveAccount(CLIENT, { appId: "999" });
+  const body = (text) => [{ type: "BODY", text }];
+  graph.templates = [
+    { id: "t-bill", name: "bill_document", status: "APPROVED", components: body("Dear {{1}}, old wording {{2}} {{3}} {{4}} {{5}} {{6}}.") },
+    { id: "t-sum", name: "owner_daily_summary", status: "PENDING", components: body("Old summary {{1}} {{2}} {{3}} {{4}} {{5}} {{6}} {{7}}") },
+    { id: "t-rec", name: "payment_receipt", status: "APPROVED", components: body((await import("../src/services/whatsapp/templates.js")).templateDefs("").payment_receipt.components[0].text) },
+    { id: "t-recd", name: "payment_receipt_document", status: "APPROVED", components: body((await import("../src/services/whatsapp/templates.js")).templateDefs("").payment_receipt_document.components[1].text) },
+    { id: "t-test", name: "connection_test", status: "REJECTED", components: body("Old test {{1}}") },
+  ];
+  const edits = [];
+  graph.handler = (call, defaults) => {
+    const path = new URL(call.url).pathname.replace(/^\/v[\d.]+/, "");
+    if (call.method === "POST" && /^\/t-/.test(path)) { edits.push([path.slice(1), call.body]); return { status: 200, body: { success: true } }; }
+    if (call.method === "POST" && path.endsWith("/uploads")) return { status: 200, body: { id: "upload:1" } };
+    if (call.method === "POST" && path === "/upload:1") return { status: 200, body: { h: "sample-handle" } };
+    return defaults(call);
+  };
+  const r = await admin("POST", "/templates");
+  assert.equal(r.status, 200);
+  assert.deepEqual(edits.map(([id]) => id).sort(), ["t-bill", "t-test"], "approved and rejected templates with changed wording are edited; pending and unchanged are not");
+  const billEdit = edits.find(([id]) => id === "t-bill")[1];
+  assert.equal(billEdit.components[0].format, "DOCUMENT");
+  assert.deepEqual(billEdit.components[0].example, { header_handle: ["sample-handle"] }, "a document template's edit carries a sample PDF");
+  assert.match(billEdit.components[1].text, /Please find attached your \{\{2\}\}/);
+  assert.equal(audits("whatsapp.templates").at(-1).details.edited.sort().join(","), "bill_document,connection_test");
+  // Meta refusing an edit is reported on that template, which keeps its status
+  const uploadOk = graph.handler;
+  graph.handler = (call, defaults) => (call.method === "POST" && /\/t-bill$/.test(call.url) ? { status: 400, body: { error: { message: "Edit limit reached" } } } : uploadOk(call, defaults));
+  const r2 = await admin("POST", "/templates");
+  assert.equal(r2.json.templates.bill_document.status, "APPROVED");
+  assert.match(r2.json.templates.bill_document.reason, /New wording not accepted: Edit limit reached/);
+});

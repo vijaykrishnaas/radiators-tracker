@@ -43,7 +43,8 @@ export function receiptDocumentComponents(r, mediaId, filename) {
 }
 
 export function summaryComponents({ company, date, bills, billed, collected, pending, overdue }) {
-  return [body(company, fmtDate(date), bills, money(billed), money(collected), money(pending), overdue == null ? "-" : money(overdue))];
+  // Only tyre challans have installments; the other business types say "none".
+  return [body(company, fmtDate(date), bills, money(billed), money(collected), money(pending), overdue == null ? "none" : money(overdue))];
 }
 
 export function connectionTestComponents({ company }) {
@@ -86,14 +87,15 @@ export function templateDefs(sampleHandle = process.env.WHATSAPP_SAMPLE_DOC_HAND
         docHeader(sampleHandle),
         // Meta refuses a body with too little fixed text around its variables ("too many variables for its length"),
         // so the wording around the six values is deliberately full.
-        bodyDef("Dear {{1}}, thank you for choosing us. Please find attached your {{2}} from {{3}}, dated {{4}}. The total amount of this bill is {{5}} and the balance still to be paid is {{6}}. Please keep this document for your records. For any question about this bill, please contact the shop directly. Thank you for your business.", ["Murugan", "bill", "Sri Murugan Tyres", "05-Nov-2026", "₹24,250", "₹0"]),
+        // {{2}} is "bill", "delivery challan" or "updated bill / delivery challan", so nothing else names the document type.
+        bodyDef("Dear {{1}}, thank you for choosing us. Please find attached your {{2}} from {{3}}, dated {{4}}. The total amount is {{5}} and the balance still to be paid is {{6}}. Please keep this document for your records. For any question, please contact the shop directly. Thank you for your business.", ["Murugan", "bill", "Sri Murugan Tyres", "05-Nov-2026", "₹24,250", "₹0"]),
       ],
     },
     payment_receipt: { name: "payment_receipt", category: "UTILITY", language: "en", components: [bodyDef(receiptText, receiptEx)] },
     payment_receipt_document: { name: "payment_receipt_document", category: "UTILITY", language: "en", components: [docHeader(sampleHandle), bodyDef(receiptText, receiptEx)] },
     owner_daily_summary: {
       name: "owner_daily_summary", category: "UTILITY", language: "en",
-      components: [bodyDef("Daily summary for {{1}} on {{2}}: {{3}} bills made today worth {{4}}. Received on them so far: {{5}}. Still due on them: {{6}}. Overdue installments (all challans): {{7}}. Thank you.", ["Sri Murugan Tyres", "05-Nov-2026", "6", "₹48,000", "₹30,000", "₹18,000", "₹4,400"])],
+      components: [bodyDef("Daily summary for {{1}} on {{2}}: {{3}} bills or challans made today, worth {{4}}. Received on them so far: {{5}}. Still due on them: {{6}}. Overdue installments: {{7}}. Thank you.", ["Sri Murugan Tyres", "05-Nov-2026", "6", "₹48,000", "₹30,000", "₹18,000", "₹4,400"])],
     },
     connection_test: {
       name: "connection_test", category: "UTILITY", language: "en",

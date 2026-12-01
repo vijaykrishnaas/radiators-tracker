@@ -102,10 +102,10 @@ test("bill send: uploads the PDF, sends bill_document with the document header, 
   const stored = await fakeDb.collection("tyrebills").findOne({ _id: bill._id });
   assert.equal(stored.whatsapp.status, "sent");
   assert.equal(stored.whatsapp.kind, "bill");
-  // an edited bill goes out as "updated bill"
+  // an edited challan goes out as "updated delivery challan"
   const u = await notify.sendBill(CLIENT, "tyre", bill._id, PDF, { updated: true });
   assert.equal(u.kind, "bill_update");
-  assert.equal(graph.params(sentMessages()[1])[1], "updated bill");
+  assert.equal(graph.params(sentMessages()[1])[1], "updated delivery challan");
 });
 
 test("unapproved template: logged as failed with the reason, nothing sent, bill marked failed", async () => {
@@ -164,7 +164,27 @@ test("receipts for the other verticals carry the right bill reference, balance a
   const eb = await createEngBill(CLIENT, { billDate: "2026-09-20", vehicleNo: "tn01ab1234", phone: "9876543210", mechanic: "Ravi", services: [{ type: "turbo", bsModel: "bs4", items: [{ item: "hold-set", qty: 2, rate: 500 }] }] });
   const ep = await recordEngPayment(CLIENT, eb._id, { amount: 400, mode: "upi" });
   await (await notify.queueReceipt(CLIENT, "engineering", ep, ep.lastPayment)).done;
-  assert.deepEqual(graph.params(sentMessages()[0]).slice(1, 5), ["₹400", "UPI", "Bill 1", "₹600"]);
+  // engineering bill numbers are not shown to customers: the receipt names the vehicle instead
+  assert.deepEqual(graph.params(sentMessages()[0]).slice(1, 5), ["₹400", "UPI", "Bill for TN01AB1234", "₹600"]);
+});
+
+test("bill messages read right for every business type", async () => {
+  const first = async (businessType, vertical, make, opts) => {
+    await setup({ businessType });
+    const id = await make();
+    await notify.sendBill(CLIENT, vertical, id, PDF, opts);
+    return graph.params(sentMessages()[0]);
+  };
+  const rad = await first("radiator", "radiator", async () => (await createRadiator(CLIENT, { billDate: "2026-09-20", truckNumber: "TN52R0001", transportName: "Velu Transport", phoneNumber: "9876543210", serviceInfo: [{ type: "Service", price: 2500 }] })).insertedId);
+  assert.deepEqual(rad.slice(0, 3), ["Velu Transport", "bill", "Sri Murugan Tyres"]);
+  const auto = await first("automobile", "automobile", async () => (await createAutoBill(CLIENT, { billDate: "2026-09-20", vehicleNumber: "TN52AB1234", phoneNumber: "9876543210", items: [{ particulars: "Oil", qty: 1, rate: 450 }] })).insertedId);
+  assert.deepEqual(auto.slice(0, 2), ["Customer", "bill"], "no customer name on the bill");
+  const eng = await first("engineering", "engineering", async () => (await createEngBill(CLIENT, { billDate: "2026-09-20", vehicleNo: "tn01ab1234", phone: "9876543210", mechanic: "Ravi", services: [{ type: "turbo", bsModel: "bs4", items: [{ item: "hold-set", qty: 1, rate: 500 }] }] }))._id);
+  assert.deepEqual(eng.slice(0, 2), ["Customer", "bill"], "engineering bills have no customer name: not the vehicle number");
+  const engUpd = await first("engineering", "engineering", async () => (await createEngBill(CLIENT, { billDate: "2026-09-20", vehicleNo: "tn01ab1234", phone: "9876543210", mechanic: "Ravi", services: [{ type: "turbo", bsModel: "bs4", items: [{ item: "hold-set", qty: 1, rate: 500 }] }] }))._id, { updated: true });
+  assert.equal(engUpd[1], "updated bill");
+  // the file name of an engineering bill carries the vehicle, not the hidden bill number
+  assert.match(log()[0].filename, /TN01AB1234/);
 });
 
 test("a discount-only entry sends no receipt, and a repeated payment sends one message", async () => {
@@ -414,7 +434,7 @@ test("owner summary figures for the other verticals come from their own analytic
   const { insertedId } = await createRadiator(CLIENT, { billDate: "2026-11-14", truckNumber: "TN1", phoneNumber: "9876543210", serviceInfo: [{ type: "Service", price: 2500 }] });
   await radPay(CLIENT, insertedId, 1000, 0);
   await notify.sendOwnerSummary(CLIENT, "2026-11-14");
-  assert.deepEqual(graph.params(sentMessages()[0]), ["Sri Murugan Tyres", "14-Nov-2026", "1", "₹2,500", "₹1,000", "₹1,500", "-"]);
+  assert.deepEqual(graph.params(sentMessages()[0]), ["Sri Murugan Tyres", "14-Nov-2026", "1", "₹2,500", "₹1,000", "₹1,500", "none"]);
   await setup({ businessType: "engineering" });
   await createEngBill(CLIENT, { billDate: "2026-11-14", vehicleNo: "tn01ab1234", mechanic: "Ravi", services: [{ type: "turbo", bsModel: "bs4", items: [{ item: "hold-set", qty: 2, rate: 500 }] }] });
   await notify.sendOwnerSummary(CLIENT, "2026-11-14");

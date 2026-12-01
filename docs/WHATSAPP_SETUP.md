@@ -46,6 +46,7 @@ not need App Review.
    - `VITE_LEGAL_NAME` – who runs the service (your name or business name)
    - `VITE_LEGAL_EMAIL` – contact email for privacy and deletion requests
    - `VITE_LEGAL_ADDRESS` – postal address (optional)
+   - `VITE_APP_NAME` – product name on the pages and the browser tab (default "Shop Billing")
    Open the three pages and check the details.
 2. **App settings › Basic** in the Meta app:
    - Privacy Policy URL: `https://<your-site>/privacy.html`
@@ -63,7 +64,7 @@ Admin › Clients › ⋮ › **WhatsApp**:
    can only be approved with it: the app uploads a sample PDF to Meta through it.)
 2. Press **Enable**. The connection is tested live first; if Meta refuses (wrong ID or token), its message is shown and
    nothing is enabled.
-3. Press **Create / sync templates**. Meta reviews each message template (usually minutes, sometimes up to a day). A message
+3. Press **Create / sync templates**. (Also after an app update that changes message wording: approved templates get the new wording automatically and are reviewed again.) Meta reviews each message template (usually minutes, sometimes up to a day). A message
    type sends only after its template shows **Approved**. Press it again later to refresh the statuses.
 4. The dialog shows this month's message counts and failures. **Disable** stops all sending at once and keeps the details;
    **Remove details** deletes them.
@@ -96,4 +97,5 @@ For any query please call <Company phone 1>."
 | Bill template shows "Add the App ID…" | Enter the App ID (step 2.5) in the WhatsApp dialog, save, then *Create / sync templates* again. |
 | Enabling fails with an auth error | Token expired or missing permissions: generate a new permanent system-user token (step 2.4). |
 | Old challans can't be sent ("No valid WhatsApp number") | Run `npm run check:tyre-phones` on the server for a list of challans whose phone needs correcting. |
+| Template shows "New wording not accepted" | Meta limits edits of an approved template (about one a day). Press *Create / sync templates* again the next day. |
 | Statuses stay "Sent" | Webhook not set or not subscribed to *messages* (step 2.6). |

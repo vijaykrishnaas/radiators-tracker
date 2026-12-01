@@ -98,9 +98,20 @@ export async function createTemplate(ctx, def) {
   return call(ctx, "POST", `/${ctx.wabaId}/message_templates`, { json: def });
 }
 
+// New wording for an existing template (Meta allows it once it is approved, rejected or paused; it is then reviewed again).
+export async function editTemplate(ctx, id, def) {
+  return call(ctx, "POST", `/${id}`, { json: { components: def.components } });
+}
+
 export async function listTemplates(ctx) {
-  const d = await call(ctx, "GET", `/${ctx.wabaId}/message_templates?fields=name,status,rejected_reason&limit=100`);
-  return (d.data || []).map((t) => ({ name: t.name, status: t.status, reason: t.rejected_reason && t.rejected_reason !== "NONE" ? t.rejected_reason : "" }));
+  const d = await call(ctx, "GET", `/${ctx.wabaId}/message_templates?fields=name,status,rejected_reason,id,components&limit=100`);
+  return (d.data || []).map((t) => ({
+    id: t.id || "",
+    name: t.name,
+    status: t.status,
+    reason: t.rejected_reason && t.rejected_reason !== "NONE" ? t.rejected_reason : "",
+    bodyText: (t.components || []).find((c) => String(c.type).toUpperCase() === "BODY")?.text || "",
+  }));
 }
 
 // X-Hub-Signature-256 = "sha256=" + HMAC-SHA256(appSecret, rawBody)

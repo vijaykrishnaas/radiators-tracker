@@ -4,7 +4,7 @@
 //   VITE_LEGAL_NAME     who runs the service (person or business name)      — default: the app name
 //   VITE_LEGAL_EMAIL    contact email for privacy and deletion requests      — the contact lines are left out when unset
 //   VITE_LEGAL_ADDRESS  postal address (optional)
-//   VITE_APP_NAME       product name shown on the pages                       — default: Radiators Tracker
+//   VITE_APP_NAME       product name shown on the pages and the browser tab   — default: Shop Billing
 //   VITE_LEGAL_UPDATED  "last updated" date                                   — default: 1 December 2026
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const LEGAL_PAGES = ["privacy.html", "terms.html", "data-deletion.html"];
+export const DEFAULT_APP_NAME = "Shop Billing";
 
 const STYLE = `<style>
   :root { color-scheme: light dark; --bg: #f7f8f7; --fg: #1d2420; --muted: #5d6862; --line: #dde2de; --accent: #1f6f54; }
@@ -32,7 +33,7 @@ const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 
 export function renderLegalPage(file, env = process.env) {
   const v = {
-    APP_NAME: (env.VITE_APP_NAME || "Radiators Tracker").trim(),
+    APP_NAME: (env.VITE_APP_NAME || "").trim() || DEFAULT_APP_NAME,
     LEGAL_EMAIL: (env.VITE_LEGAL_EMAIL || "").trim(),
     LEGAL_ADDRESS: (env.VITE_LEGAL_ADDRESS || "").trim(),
     UPDATED: (env.VITE_LEGAL_UPDATED || "1 December 2026").trim(),
@@ -56,6 +57,10 @@ export function legalPages(env) {
         res.setHeader("Content-Type", "text/html; charset=utf-8");
         res.end(renderLegalPage(file, env));
       });
+    },
+    // The app's own index.html: the product name in the browser tab before a shop's name loads.
+    transformIndexHtml(html) {
+      return html.replace(/%APP_NAME%/g, esc((env.VITE_APP_NAME || "").trim() || DEFAULT_APP_NAME));
     },
     generateBundle() {
       for (const file of LEGAL_PAGES) this.emitFile({ type: "asset", fileName: file, source: renderLegalPage(file, env) });

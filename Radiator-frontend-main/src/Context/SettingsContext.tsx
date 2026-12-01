@@ -3,8 +3,10 @@ import { getData } from "../Services/ApiServices";
 import { getUser, isLoggedIn, isSuperAdmin } from "../Services/Auth";
 import { applyTenantBrand, DEFAULT_ACCENT, DEFAULT_PRIMARY } from "../theme/applyTenantBrand";
 
+import { APP_NAME } from "../Constants/appName";
+
 // Generic, white-label default for the browser tab title.
-const APP_TITLE = "Radiator Management";
+const APP_TITLE = APP_NAME;
 
 export type CatalogOption = {
     label: string;
