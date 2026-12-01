@@ -105,3 +105,18 @@ test("template definitions: UTILITY / en, every placeholder has an example, none
   }
   for (const n of ["bill_document", "payment_receipt_document"]) assert.equal(TEMPLATE_DEFS[n].components[0].format, "DOCUMENT");
 });
+
+test("every template body has at least as much fixed text per variable as one Meta has accepted", async () => {
+  const { templateDefs } = await import("../src/services/whatsapp/templates.js");
+  const ratio = (def) => {
+    const text = def.components.find((c) => c.type === "BODY").text;
+    const vars = (text.match(/\{\{\d+\}\}/g) || []).length;
+    const words = text.replace(/\{\{\d+\}\}/g, " ").split(/\s+/).filter((w) => /\w/.test(w)).length;
+    return words / vars;
+  };
+  const defs = templateDefs("handle");
+  // payment_receipt was accepted for review by Meta; the first bill_document wording (2 words per variable) was refused.
+  const accepted = ratio(defs.payment_receipt);
+  for (const [name, def] of Object.entries(defs)) assert.ok(ratio(def) >= accepted, `${name}: ${ratio(def).toFixed(2)} words per variable`);
+  assert.ok(ratio(defs.bill_document) >= 6, `bill_document: ${ratio(defs.bill_document).toFixed(2)}`);
+});

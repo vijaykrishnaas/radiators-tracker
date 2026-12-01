@@ -84,7 +84,9 @@ export function templateDefs(sampleHandle = process.env.WHATSAPP_SAMPLE_DOC_HAND
       name: "bill_document", category: "UTILITY", language: "en",
       components: [
         docHeader(sampleHandle),
-        bodyDef("Dear {{1}}, your {{2}} from {{3}} dated {{4}} is attached. Total: {{5}}. Balance: {{6}}. Thank you.", ["Murugan", "bill", "Sri Murugan Tyres", "05-Nov-2026", "₹24,250", "₹0"]),
+        // Meta refuses a body with too little fixed text around its variables ("too many variables for its length"),
+        // so the wording around the six values is deliberately full.
+        bodyDef("Dear {{1}}, thank you for choosing us. Please find attached your {{2}} from {{3}}, dated {{4}}. The total amount of this bill is {{5}} and the balance still to be paid is {{6}}. Please keep this document for your records. For any question about this bill, please contact the shop directly. Thank you for your business.", ["Murugan", "bill", "Sri Murugan Tyres", "05-Nov-2026", "₹24,250", "₹0"]),
       ],
     },
     payment_receipt: { name: "payment_receipt", category: "UTILITY", language: "en", components: [bodyDef(receiptText, receiptEx)] },
