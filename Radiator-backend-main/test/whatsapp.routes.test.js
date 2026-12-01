@@ -190,7 +190,7 @@ test("templates: document templates need the App ID for their sample PDF; the re
   const r = await admin("POST", "/templates");
   assert.equal(r.status, 200);
   const created = graph.calls.filter((c) => c.method === "POST" && c.url.endsWith("/message_templates")).map((c) => c.body.name).sort();
-  assert.deepEqual(created, ["connection_test", "owner_daily_summary", "payment_receipt"]);
+  assert.deepEqual(created, ["billing_connected", "owner_daily_summary", "payment_receipt"]);
   for (const n of ["bill_document", "payment_receipt_document"]) {
     assert.equal(r.json.templates[n].status, "MISSING");
     assert.match(r.json.templates[n].reason, /App ID/);
@@ -239,7 +239,7 @@ test("templates: creates the missing ones, then syncs approval statuses", async 
   assert.equal(second.json.templates.bill_document.status, "APPROVED");
   assert.equal(second.json.templates.payment_receipt.status, "REJECTED");
   assert.equal(audits("whatsapp.templates").length, 2);
-  assert.equal(dao.maskedAccount(await dao.getAccount(CLIENT)).templates.connection_test.status, "APPROVED");
+  assert.equal(dao.maskedAccount(await dao.getAccount(CLIENT)).templates.billing_connected.status, "APPROVED");
 });
 
 test("a template Meta refuses to create is reported on that template; the others still go through", async () => {
@@ -250,7 +250,7 @@ test("a template Meta refuses to create is reported on that template; the others
   delete process.env.WHATSAPP_SAMPLE_DOC_HANDLE;
   assert.equal(r.status, 200);
   assert.deepEqual(r.json.templates.bill_document, { status: "MISSING", reason: "Header sample is required" });
-  assert.equal(r.json.templates.connection_test.status, "PENDING");
+  assert.equal(r.json.templates.billing_connected.status, "PENDING");
 });
 
 test("usage: defaults to this month, validates the month", async () => {
@@ -515,7 +515,7 @@ test("templates: an approved template with older wording gets the new wording; o
     { id: "t-sum", name: "owner_daily_summary", status: "PENDING", components: body("Old summary {{1}} {{2}} {{3}} {{4}} {{5}} {{6}} {{7}}") },
     { id: "t-rec", name: "payment_receipt", status: "APPROVED", components: body((await import("../src/services/whatsapp/templates.js")).templateDefs("").payment_receipt.components[0].text) },
     { id: "t-recd", name: "payment_receipt_document", status: "APPROVED", components: body((await import("../src/services/whatsapp/templates.js")).templateDefs("").payment_receipt_document.components[1].text) },
-    { id: "t-test", name: "connection_test", status: "REJECTED", components: body("Old test {{1}}") },
+    { id: "t-test", name: "billing_connected", status: "REJECTED", components: body("Old test {{1}}") },
   ];
   const edits = [];
   graph.handler = (call, defaults) => {
@@ -532,7 +532,7 @@ test("templates: an approved template with older wording gets the new wording; o
   assert.equal(billEdit.components[0].format, "DOCUMENT");
   assert.deepEqual(billEdit.components[0].example, { header_handle: ["sample-handle"] }, "a document template's edit carries a sample PDF");
   assert.match(billEdit.components[1].text, /Please find attached your \{\{2\}\}/);
-  assert.equal(audits("whatsapp.templates").at(-1).details.edited.sort().join(","), "bill_document,connection_test");
+  assert.equal(audits("whatsapp.templates").at(-1).details.edited.sort().join(","), "bill_document,billing_connected");
   // Meta refusing an edit is reported on that template, which keeps its status
   const uploadOk = graph.handler;
   graph.handler = (call, defaults) => (call.method === "POST" && /\/t-bill$/.test(call.url) ? { status: 400, body: { error: { message: "Edit limit reached" } } } : uploadOk(call, defaults));

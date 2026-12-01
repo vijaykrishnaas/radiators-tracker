@@ -52,7 +52,7 @@ function componentsFor(m, mediaId) {
     case "payment_receipt": return receiptComponents(p);
     case "payment_receipt_document": return receiptDocumentComponents(p, mediaId, m.filename);
     case "owner_daily_summary": return summaryComponents(p);
-    case "connection_test": return connectionTestComponents(p);
+    case "billing_connected": return connectionTestComponents(p);
     default: throw httpError(`Unknown template ${m.template}`);
   }
 }
@@ -301,7 +301,7 @@ export async function sendTest(clientId) {
   const account = await enabledAccount(clientId);
   if (!account) throw httpError("WhatsApp is not enabled for this company", 403);
   const { wa, company } = await waSettings(clientId);
-  const r = await prepare(account, { clientId, kind: "test", refType: "test", refId: "test", template: "connection_test", rawPhone: wa.ownerPhone, payload: { company } });
+  const r = await prepare(account, { clientId, kind: "test", refType: "test", refId: "test", template: "billing_connected", rawPhone: wa.ownerPhone, payload: { company } });
   return r.failed || attempt(account, r.m);
 }
 

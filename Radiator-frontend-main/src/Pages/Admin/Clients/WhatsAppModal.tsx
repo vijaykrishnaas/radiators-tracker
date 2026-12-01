@@ -14,7 +14,7 @@ const TEMPLATE_LABELS: Record<string, string> = {
     payment_receipt: "Payment receipt",
     payment_receipt_document: "Payment receipt with bill PDF",
     owner_daily_summary: "Owner's daily summary",
-    connection_test: "Connection test",
+    billing_connected: "Connection test",
 };
 const KIND_LABELS: Record<string, string> = {
     bill: "Bills", bill_update: "Updated bills", receipt: "Receipts", summary: "Daily summaries", autoreply: "Auto-replies",

@@ -1,6 +1,6 @@
 // Fixed English UTILITY templates (approved once per shop) and the builders for their send-time components.
 
-export const TEMPLATE_NAMES = ["bill_document", "payment_receipt", "payment_receipt_document", "owner_daily_summary", "connection_test"];
+export const TEMPLATE_NAMES = ["bill_document", "payment_receipt", "payment_receipt_document", "owner_daily_summary", "billing_connected"];
 
 // Meta rejects newlines, tabs and runs of 4+ spaces inside a body parameter, and empty values.
 export function cleanParam(v) {
@@ -97,9 +97,10 @@ export function templateDefs(sampleHandle = process.env.WHATSAPP_SAMPLE_DOC_HAND
       name: "owner_daily_summary", category: "UTILITY", language: "en",
       components: [bodyDef("Daily summary for {{1}} on {{2}}: {{3}} bills or challans made today, worth {{4}}. Received on them so far: {{5}}. Still due on them: {{6}}. Overdue installments: {{7}}. Thank you.", ["Sri Murugan Tyres", "05-Nov-2026", "6", "₹48,000", "₹30,000", "₹18,000", "₹4,400"])],
     },
-    connection_test: {
-      name: "connection_test", category: "UTILITY", language: "en",
-      components: [bodyDef("This is a test message from {{1}}. WhatsApp billing is connected. Thank you.", ["Sri Murugan Tyres"])],
+    billing_connected: {
+      name: "billing_connected", category: "UTILITY", language: "en",
+      // Worded as an account update (it is one): the first wording, a bare "test message", was classed as Marketing by Meta.
+      components: [bodyDef("Your {{1}} billing account is now linked to this WhatsApp number. Updates for your account, such as bills, payment receipts and the daily billing summary, will be sent to this number. No reply is needed. Thank you.", ["Sri Murugan Tyres"])],
     },
   };
 }

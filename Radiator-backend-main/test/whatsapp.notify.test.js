@@ -119,7 +119,7 @@ test("unapproved template: logged as failed with the reason, nothing sent, bill 
   assert.equal((await fakeDb.collection("tyrebills").findOne({ _id: bill._id })).whatsapp.status, "failed");
   // a template missing from the account altogether is the same
   await setup({ templates: {} });
-  assert.equal((await notify.sendTest(CLIENT)).error, "Template connection_test is not approved yet");
+  assert.equal((await notify.sendTest(CLIENT)).error, "Template billing_connected is not approved yet");
 });
 
 test("no valid phone: failed with 'No valid WhatsApp number', nothing sent", async () => {
@@ -462,7 +462,7 @@ test("scheduler: the summary goes at the company's time (IST), once per day, inc
   assert.equal((await dao.getAccount(CLIENT)).lastSummaryDate, undefined);
 });
 
-test("connection test goes to the owner's number with the connection_test template", async () => {
+test("connection test goes to the owner's number with the billing_connected template", async () => {
   await setup();
   const w = await notify.sendTest(CLIENT);
   assert.equal(w.status, "sent");

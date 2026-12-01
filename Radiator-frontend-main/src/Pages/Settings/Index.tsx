@@ -49,7 +49,7 @@ const WA_TEMPLATE_LABELS: Record<string, string> = {
     payment_receipt: "Payment receipt",
     payment_receipt_document: "Payment receipt with bill PDF",
     owner_daily_summary: "Owner's daily summary",
-    connection_test: "Connection test",
+    billing_connected: "Connection test",
 };
 const WA_TONE: Record<string, "success" | "warning" | "error" | "neutral"> = { APPROVED: "success", PENDING: "warning", REJECTED: "error", MISSING: "neutral" };
 type WaStatus = { displayPhone?: string; verifiedName?: string; templates?: Record<string, { status: string; reason?: string }> };
