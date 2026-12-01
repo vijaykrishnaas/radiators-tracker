@@ -35,6 +35,27 @@ Done once per shop, by the shop owner or by you on their behalf.
    Verify token = `WHATSAPP_VERIFY_TOKEN` → Verify and save → *Manage* → subscribe to **messages**.
 7. **Payment method**: add one in the WhatsApp account (Meta charges per message; see Meta's current pricing for India).
 
+## 2b. Publish the Meta app (needed for delivery statuses and customer replies)
+While the Meta app is unpublished, Meta delivers only dashboard test webhooks: messages still send, but Delivered / Read
+statuses and customer replies (the auto-reply) never reach the server. Publishing your own app for your own business does
+not need App Review.
+
+1. **Your details on the public pages.** The website serves three plain pages Meta checks:
+   `https://<your-site>/privacy.html`, `/terms.html` and `/data-deletion.html`. In Netlify › Site configuration ›
+   Environment variables add, then redeploy:
+   - `VITE_LEGAL_NAME` – who runs the service (your name or business name)
+   - `VITE_LEGAL_EMAIL` – contact email for privacy and deletion requests
+   - `VITE_LEGAL_ADDRESS` – postal address (optional)
+   Open the three pages and check the details.
+2. **App settings › Basic** in the Meta app:
+   - Privacy Policy URL: `https://<your-site>/privacy.html`
+   - Terms of Service URL: `https://<your-site>/terms.html`
+   - User data deletion: choose "Data deletion instructions URL" → `https://<your-site>/data-deletion.html`
+   - App icon: download `https://<your-site>/meta-app-icon.png` (1024×1024) and upload it
+   - Category: Business and pages
+   - Save changes.
+3. App Dashboard › "Check that all requirements are met, then publish your app" › **Publish**.
+
 ## 3. Enable it for the company (super admin)
 Admin › Clients › ⋮ › **WhatsApp**:
 1. Turn on **Enable WhatsApp**, choose the provider and number type, and paste Phone number ID, WhatsApp Business Account

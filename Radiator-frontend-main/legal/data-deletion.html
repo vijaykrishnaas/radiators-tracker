@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Data Deletion – {{APP_NAME}}</title>
+  <meta name="description" content="How to ask {{APP_NAME}} to delete your information." />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <!--LEGAL_STYLE-->
+</head>
+<body>
+<main>
+  <p class="eyebrow">{{APP_NAME}}</p>
+  <h1>Data Deletion Instructions</h1>
+  <p class="meta">Last updated: {{UPDATED}}</p>
+
+  <p>{{APP_NAME}} does not use Facebook Login and does not collect information from your Facebook account. It stores
+    billing information that a business enters, and records of WhatsApp billing messages sent to customers. Here is how to
+    have that information deleted.</p>
+
+  <h2>If you are a customer of a shop</h2>
+  <ol>
+    <li>Ask the shop you dealt with to delete your details; the shop can edit or delete its bills in the app.</li>
+    <li>Or write to us<!--IF_EMAIL--> at <a href="mailto:{{LEGAL_EMAIL}}">{{LEGAL_EMAIL}}</a><!--/IF_EMAIL-->, with your phone number
+      and the shop’s name. We will pass the request to the shop and confirm when it is done.</li>
+    <li>To stop receiving WhatsApp messages from a shop, tell the shop, or block its number in WhatsApp.</li>
+  </ol>
+
+  <h2>If you are a business using {{APP_NAME}}</h2>
+  <ol>
+    <li>Delete individual bills or records from within the app at any time.</li>
+    <li>To close your account and delete all its data (bills, customers, staff records, WhatsApp settings and message
+      records), write to us<!--IF_EMAIL--> at <a href="mailto:{{LEGAL_EMAIL}}">{{LEGAL_EMAIL}}</a><!--/IF_EMAIL--> from the
+      email or phone registered with your account. You can ask for an export of your data first.</li>
+  </ol>
+
+  <h2>What happens next</h2>
+  <p>We confirm the request, delete the data from the live system within 30 days, and reply when it is done. Some records may
+    have to be kept longer where the law requires it (for example tax records), and are then deleted.</p>
+
+  <h2>Contact</h2>
+  <p>{{LEGAL_NAME}}<!--IF_ADDRESS--><br />{{LEGAL_ADDRESS}}<!--/IF_ADDRESS--><!--IF_EMAIL--><br />Email: <a href="mailto:{{LEGAL_EMAIL}}">{{LEGAL_EMAIL}}</a><!--/IF_EMAIL--></p>
+
+  <nav class="links"><a href="/privacy.html">Privacy Policy</a> · <a href="/terms.html">Terms of Service</a> · <a href="/data-deletion.html">Data deletion</a></nav>
+</main>
+</body>
+</html>
