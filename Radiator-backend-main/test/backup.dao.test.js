@@ -78,7 +78,7 @@ test("importing into a fresh company restores everything, tagged with that compa
   const r = await importBackup(C, { _id: C, code: "smew2", businessType: "engineering" }, file, ["bills", "expenses", "salary", "settings"]);
   assert.equal(r.bills.added, 2);
   assert.equal(r.salary.added, 1);
-  assert.equal(r.settings.added, 1);
+  assert.equal(r.settings.updated, 1, "defaults first, then the file's settings merged in");
   assert.equal((await fakeDb.collection("engbills").find({ clientId: C }).toArray()).length, 2);
   assert.equal((await fakeDb.collection("settings").findOne({ _id: C })).company.name, "Sri Murugan Engineering");
   assert.equal((await fakeDb.collection("counters").findOne({ _id: C })).engbill, 2, "numbering continues after the restored bills");

@@ -63,7 +63,7 @@ app.use(
 );
 // A company backup being restored can be far larger than any normal request; only that super-admin route gets the room.
 const jsonBody = express.json({ limit: "2mb" });
-const backupBody = express.json({ limit: "50mb" });
+const backupBody = express.json({ limit: "100mb" }); // a whole company (images included) in one request
 // Provider webhooks are signed over the exact bytes sent, so they stay raw (kept on req.rawBody) and are parsed by the route.
 const webhookBody = express.raw({ type: "*/*", limit: "2mb" });
 app.use((req, res, next) => {

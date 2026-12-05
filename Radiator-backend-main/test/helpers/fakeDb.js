@@ -170,6 +170,13 @@ class FakeCollection {
     return { matchedCount: 1, modifiedCount: 1 };
   }
 
+  async replaceOne(query, doc) {
+    const idx = this.docs.findIndex((d) => matches(d, query));
+    if (idx === -1) return { matchedCount: 0, modifiedCount: 0 };
+    this.docs[idx] = { ...doc, _id: this.docs[idx]._id };
+    return { matchedCount: 1, modifiedCount: 1 };
+  }
+
   async deleteMany(query) {
     const before = this.docs.length;
     this.docs = this.docs.filter((d) => !matches(d, query));

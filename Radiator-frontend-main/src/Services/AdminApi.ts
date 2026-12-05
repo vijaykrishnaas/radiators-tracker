@@ -88,9 +88,19 @@ export const changePassword = (currentPassword: string, newPassword: string) =>
     postData("auth/change-password", { currentPassword, newPassword });
 
 // Backup & restore: one file holding the chosen sections; import only adds records that are not already there.
-export type BackupSection = "bills" | "inventory" | "bonuses" | "expenses" | "salary" | "settings";
+export type BackupSection = "bills" | "inventory" | "bonuses" | "expenses" | "salary" | "settings" | "images";
 export type BackupCounts = Record<BackupSection, { label: string; count: number }>;
-export type BackupResult = Record<string, { label: string; added: number; alreadyThere: number; otherCompany: number; renumbered?: number; matched?: number }>;
+export type BackupResult = Record<string, {
+    label: string; added: number; alreadyThere: number; otherCompany: number; renumbered?: number; matched?: number;
+    /** Records brought up to date from the file; settings: 1 when the merge added something. */
+    updated?: number;
+    /** Changed here since they were imported: kept as they are. */
+    keptHere?: number;
+    /** Changed both here and in the file: kept as they are here. */
+    conflicts?: number;
+    /** Settings areas the merge added entries to. */
+    merged?: string[];
+}>;
 export const getBackupSummary = (id: string) => getData(`admin/clients/${id}/backup/summary`);
 export const getBackup = (id: string, sections: BackupSection[]) => getData(`admin/clients/${id}/backup`, { params: { sections: sections.join(",") } });
 export const importBackupFile = (id: string, backup: unknown, sections: BackupSection[]) => postData(`admin/clients/${id}/backup/import`, { backup, sections });

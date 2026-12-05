@@ -53,6 +53,18 @@ export async function streamAsset(bucketName, clientId, res) {
   return true;
 }
 
+// The newest file of a bucket for this company, read into memory (company backup), or null.
+export async function readAsset(bucketName, clientId) {
+  const file = await findAssetFile(bucketName, clientId);
+  if (!file) return null;
+  const b = await bucketOf(bucketName);
+  const chunks = [];
+  await new Promise((resolve, reject) => {
+    b.openDownloadStream(file._id).on("data", (c) => chunks.push(c)).on("error", reject).on("end", resolve);
+  });
+  return { buffer: Buffer.concat(chunks), contentType: file.metadata?.contentType || "image/png" };
+}
+
 export async function deleteAsset(bucketName, clientId) {
   const db = await connectDB();
   const cid = toClientId(clientId);
