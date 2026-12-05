@@ -53,7 +53,28 @@ function toPaymentMode(mode) {
   return PAYMENT_MODES.includes(mode) ? mode : "cash";
 }
 
-function computeTotals(services, discountIn, receivedIn) {
+// GST on a bill: off by default. When on, CGST and SGST are worked out on the services total (before any discount) at
+// the rates in Settings (or the bill's own), and either amount may be typed by hand. A bill keeps the amounts it was
+// saved with; a later payment or discount never re-works them out.
+export const DEFAULT_GST_RATES = { cgstRate: 9, sgstRate: 9 };
+
+function rateOr(value, fallback, label) {
+  if (value === undefined || value === null || value === "") return fallback;
+  const r = toMoney(value, label);
+  if (r > 100) throw httpError(`${label} can't be more than 100%`, 400);
+  return r;
+}
+
+export function buildGst(input, total, settings) {
+  const defaults = { ...DEFAULT_GST_RATES, ...(settings?.engineering?.gst || {}) };
+  if (!input || !input.enabled) return { enabled: false, cgstRate: 0, sgstRate: 0, cgst: 0, sgst: 0 };
+  const cgstRate = rateOr(input.cgstRate, Number(defaults.cgstRate) || 0, "CGST %");
+  const sgstRate = rateOr(input.sgstRate, Number(defaults.sgstRate) || 0, "SGST %");
+  const amount = (v, rate, label) => (v === undefined || v === null || v === "" ? round2((total * rate) / 100) : toMoney(v, label));
+  return { enabled: true, cgstRate, sgstRate, cgst: amount(input.cgst, cgstRate, "CGST amount"), sgst: amount(input.sgst, sgstRate, "SGST amount") };
+}
+
+function computeTotals(services, discountIn, receivedIn, gstIn = null) {
   const typeTotals = {};
   let total = 0;
   let costTotal = 0;
@@ -64,8 +85,11 @@ function computeTotals(services, discountIn, receivedIn) {
   }
   total = round2(total);
   costTotal = round2(costTotal);
-  const discount = Math.min(Math.max(Number(discountIn) || 0, 0), total);
-  const netTotal = round2(total - discount);
+  const gst = gstIn && gstIn.enabled ? gstIn : { enabled: false, cgstRate: 0, sgstRate: 0, cgst: 0, sgst: 0 };
+  const gstTotal = round2((Number(gst.cgst) || 0) + (Number(gst.sgst) || 0));
+  // The customer pays the services plus GST; a discount can bring that down to nothing.
+  const discount = Math.min(Math.max(Number(discountIn) || 0, 0), round2(total + gstTotal));
+  const netTotal = round2(total + gstTotal - discount);
   // Kept to the paisa: ₹5,000.19 + ₹5,000.18 is 10000.369999999999 in floating point, which left a fully paid
   // ₹10,000.37 bill "Partial" with ₹0 balance.
   const amountReceived = round2(Math.min(Math.max(Number(receivedIn) || 0, 0), netTotal));
@@ -73,7 +97,9 @@ function computeTotals(services, discountIn, receivedIn) {
     typeTotals,
     total,
     costTotal,
-    grossProfit: round2(total - costTotal), // before discount and bonus
+    grossProfit: round2(total - costTotal), // before discount and bonus; GST is not income
+    gst,
+    gstTotal,
     discount,
     netTotal,
     amountReceived,
@@ -185,13 +211,16 @@ async function getCatalog(clientId) {
   return settings?.engineering || {};
 }
 
+const servicesTotal = (services) => round2(services.reduce((s, x) => s + x.subtotal, 0));
+
 export async function createEngBill(clientId, data) {
   const db = await connectDB();
   const cid = toClientId(clientId);
   const catalog = await getCatalog(clientId);
   const header = buildHeader(data);
   const services = buildServices(data.services, catalog);
-  const totals = computeTotals(services, data.discount, data.amountReceived);
+  const gst = buildGst(data.gst, servicesTotal(services), { engineering: catalog });
+  const totals = computeTotals(services, data.discount, data.amountReceived, gst);
   const paymentMode = toPaymentMode(data.paymentMode);
   const now = new Date();
 
@@ -227,7 +256,9 @@ export async function updateEngBill(clientId, id, data) {
   const services = buildServices(data.services, catalog, savedCosts(existing.services));
   const receivedIn = data.amountReceived ?? existing.amountReceived;
   const discountIn = data.discount ?? existing.discount;
-  const totals = computeTotals(services, discountIn, receivedIn);
+  // An edit that leaves GST out keeps what the bill had (amounts and all).
+  const gst = data.gst !== undefined ? buildGst(data.gst, servicesTotal(services), { engineering: catalog }) : existing.gst || null;
+  const totals = computeTotals(services, discountIn, receivedIn, gst);
   const paymentMode = toPaymentMode(data.paymentMode ?? existing.paymentMode);
 
   const payments = Array.isArray(existing.payments) ? [...existing.payments] : [];
@@ -264,7 +295,7 @@ export async function recordEngPayment(clientId, id, { amount = 0, discount = nu
   const pay = toMoney(amount || 0, "amount");
   const discountIn = discount != null ? toMoney(discount, "discount") : existing.discount;
   const prevReceived = Number(existing.amountReceived) || 0;
-  const totals = computeTotals(existing.services || [], discountIn, prevReceived + pay);
+  const totals = computeTotals(existing.services || [], discountIn, prevReceived + pay, existing.gst || null);
   const applied = round2(totals.amountReceived - Math.min(prevReceived, totals.netTotal));
   const paymentMode = toPaymentMode(mode);
 
@@ -455,6 +486,9 @@ export async function getEngProfit(clientId, filters = {}) {
   return summarizeProfit(bills, bonusByBill, { serviceType: filters.serviceType, bsModel: filters.bsModel });
 }
 
+// What a bill came to without GST (after any discount): the sales figure on the dashboard.
+const NET_EXCL_GST = { $subtract: [{ $ifNull: ["$netTotal", 0] }, { $ifNull: ["$gstTotal", 0] }] };
+
 export async function getEngAnalytics(clientId, filters = {}) {
   const db = await connectDB();
   const query = buildQuery(clientId, filters);
@@ -466,15 +500,17 @@ export async function getEngAnalytics(clientId, filters = {}) {
           $group: {
             _id: null,
             totalBills: { $sum: 1 },
-            totalBilled: { $sum: "$netTotal" },
+            totalBilled: { $sum: NET_EXCL_GST },
             totalReceived: { $sum: "$amountReceived" },
+            totalBalance: { $sum: { $ifNull: ["$balance", 0] } },
+            totalGst: { $sum: { $ifNull: ["$gstTotal", 0] } },
           },
         }],
         byMonth: [
           {
             $group: {
               _id: { $dateToString: { format: "%Y-%m", date: "$billDate" } },
-              billed: { $sum: "$netTotal" },
+              billed: { $sum: NET_EXCL_GST },
               received: { $sum: "$amountReceived" },
               count: { $sum: 1 },
             },
@@ -496,7 +532,7 @@ export async function getEngAnalytics(clientId, filters = {}) {
           { $sort: { amount: -1 } },
         ],
         byMechanic: [
-          { $group: { _id: "$mechanic", billed: { $sum: "$netTotal" }, count: { $sum: 1 } } },
+          { $group: { _id: "$mechanic", billed: { $sum: NET_EXCL_GST }, count: { $sum: 1 } } },
           { $project: { _id: 0, mechanic: "$_id", billed: 1, count: 1 } },
           { $sort: { billed: -1 } },
         ],
@@ -504,13 +540,14 @@ export async function getEngAnalytics(clientId, filters = {}) {
     },
   ]).toArray(), getEngProfit(clientId, filters)]);
 
-  const k = result?.kpis?.[0] || { totalBills: 0, totalBilled: 0, totalReceived: 0 };
+  const k = result?.kpis?.[0] || { totalBills: 0, totalBilled: 0, totalReceived: 0, totalBalance: 0, totalGst: 0 };
   return {
     kpis: {
       totalBills: k.totalBills,
-      totalBilled: round2(k.totalBilled),
+      totalBilled: round2(k.totalBilled), // GST is collected for the government, not sales: left out here
       totalReceived: round2(k.totalReceived),
-      totalOutstanding: round2(k.totalBilled - k.totalReceived),
+      totalOutstanding: round2(k.totalBalance), // still due from customers, GST included
+      totalGst: round2(k.totalGst),
     },
     byMonth: result?.byMonth || [],
     byServiceType: result?.byServiceType || [],

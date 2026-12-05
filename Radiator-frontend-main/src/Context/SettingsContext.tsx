@@ -149,6 +149,8 @@ export type AppSettings = {
         fyStartMonth?: number;
         /** Rupees only: a fixed ₹ per bill. */
         bonus?: { mechanicAmount?: number };
+        /** Rates a GST bill starts with (percent). */
+        gst?: { cgstRate?: number; sgstRate?: number };
         invoice: {
             billTitle: string;
             footerNote: string;
@@ -226,6 +228,7 @@ export const FALLBACK_SETTINGS: AppSettings = {
         billStartNumber: 1,
         fyStartMonth: 4,
         bonus: { mechanicAmount: 0 },
+        gst: { cgstRate: 9, sgstRate: 9 },
         invoice: { billTitle: "CASH / CREDIT BILL", footerNote: "Thank you for your business", showQr: false, showSignature: false, gstNo: "", titleSize: "medium", ownerName: "", showOwner: false },
     },
     whatsapp: { billDefaultTick: false, receipt: false, receiptPdf: false, ownerSummary: false, ownerPhone: "", summaryTime: "20:00" },

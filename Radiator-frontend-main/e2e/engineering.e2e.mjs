@@ -29,6 +29,7 @@ function settingsFor(type) {
   s.engineering.quickAdd = [{ type: "compressor", item: "piston" }];
   s.engineering.invoice.ownerName = "R. Kumar";
   s.engineering.invoice.showOwner = true;
+  s.engineering.gst = { cgstRate: 6, sgstRate: 6 };
   return s;
 }
 
@@ -291,6 +292,7 @@ async function run(type) {
   ok("eng: billing money columns are right-aligned (header + cells) with tabular numerals", tbl.thNet === "right" && tbl.thBal === "right" && tbl.tdNet === "right" && /tabular-nums/.test(tbl.tabular), JSON.stringify(tbl));
   ok("eng: billing table column is labelled Total (not Net)", (await page.locator(".table thead th").allTextContents()).some((t) => t.trim() === "Total") && !(await page.locator(".table thead th").allTextContents()).some((t) => t.trim() === "Net"));
   const heads = (await page.locator(".table thead th").allTextContents()).map((t) => t.trim());
+  ok("eng: bills table shows the Address right after the truck number", heads.indexOf("Address") === heads.findIndex((h) => /Truck|Vehicle/i.test(h)) + 1 && (await page.locator(".table tbody tr").first().locator("td").nth(heads.indexOf("Address")).innerText()).includes("Sankari"), heads.join(" | "));
   ok("eng: bills table has a Discount column between Total and Received, showing the bill's discount", heads.indexOf("Discount") === heads.indexOf("Total") + 1 && heads.indexOf("Received") === heads.indexOf("Discount") + 1
     && (await page.locator(".table tbody tr").first().locator("td").nth(heads.indexOf("Discount")).innerText()).includes("50.00"), heads.join(" | "));
   ok("eng: billing truck number is emphasised (semibold)", parseInt(tbl.truckW, 10) >= 500, tbl.truckW);
@@ -550,6 +552,57 @@ async function run(type) {
   for (let i = 0; i < 30 && !posted; i++) await page.waitForTimeout(100);
   const npItem = posted?.services?.[0]?.items?.[0];
   ok("eng: the unpriced item saves with the typed rate", npItem?.item === "block-bush-change" && npItem?.rate === 700 && posted?.services?.[0]?.bsModel === "bs6", JSON.stringify(posted?.services));
+
+  // GST bill: off by default; CGST / SGST from the Settings rates on the services total, editable, with Recalculate.
+  await page.goto(BASE + "/engineering/dashboard/create");
+  await page.locator(".eng-svc").first().waitFor({ timeout: 10000 });
+  ok("eng gst: 'GST bill' is unticked and no tax fields show on a new bill", !(await page.locator("#eng-gst").isChecked()) && (await page.locator("#eng-cgst-amt").count()) === 0);
+  await page.locator("#eng-truck-no").fill("TN01GS0001");
+  await page.locator("#eng-mechanic").focus(); await page.keyboard.press("ArrowDown");
+  await page.getByText("Ramesh", { exact: true }).last().click();
+  await page.locator("#eng-bs").focus(); await page.keyboard.press("ArrowDown");
+  await page.getByText("BS-3", { exact: true }).last().click();
+  const gc = page.locator(".eng-svc").first();
+  await gc.getByText("Select type", { exact: true }).click({ force: true });
+  await page.getByText("Turbo", { exact: true }).last().click();
+  await gc.getByText("Select items").click({ force: true });
+  await page.locator(".rs__option").filter({ hasText: /^Hold set$/ }).click();
+  await page.keyboard.press("Escape");
+  await gc.locator('input[placeholder="Qty"]').first().fill("2"); // 2 × 500 = 1,000
+  await page.locator("#eng-gst").check();
+  ok("eng gst: ticking it shows CGST and SGST at the Settings rates (6% / 6%), worked out on ₹1,000",
+    (await page.locator("#eng-cgst-rate").inputValue()) === "6" && (await page.locator("#eng-cgst-amt").inputValue()) === "60" && (await page.locator("#eng-sgst-amt").inputValue()) === "60",
+    [await page.locator("#eng-cgst-rate").inputValue(), await page.locator("#eng-cgst-amt").inputValue(), await page.locator("#eng-sgst-amt").inputValue()].join(" / "));
+  ok("eng gst: the footer total includes GST (₹1,120)", (await page.locator(".form-footer-total strong").innerText()).includes("1,120.00"), await page.locator(".form-footer-total strong").innerText());
+  await page.locator("#eng-cgst-amt").fill("61.5");
+  await gc.locator('input[placeholder="Qty"]').first().fill("3"); // 1,500: SGST follows, the typed CGST stays
+  ok("eng gst: a typed CGST is kept when items change; untouched SGST follows (₹90); Recalculate is offered",
+    (await page.locator("#eng-cgst-amt").inputValue()) === "61.5" && (await page.locator("#eng-sgst-amt").inputValue()) === "90" && (await page.getByRole("button", { name: /Recalculate/ }).count()) === 1);
+  await page.getByRole("button", { name: /Recalculate/ }).click();
+  ok("eng gst: Recalculate puts CGST back to the rate amount (₹90)", (await page.locator("#eng-cgst-amt").inputValue()) === "90");
+  await page.locator("#eng-sgst-rate").fill("2.5");
+  ok("eng gst: changing a rate works its amount out again (2.5% of ₹1,500 = ₹37.5)", (await page.locator("#eng-sgst-amt").inputValue()) === "37.5");
+  posted = null;
+  await page.getByRole("button", { name: "Save service" }).click();
+  for (let i = 0; i < 30 && !posted; i++) await page.waitForTimeout(100);
+  ok("eng gst: the bill saves with its GST", JSON.stringify(posted?.gst) === JSON.stringify({ enabled: true, cgstRate: 6, sgstRate: 2.5, cgst: 90, sgst: 37.5 }), JSON.stringify(posted?.gst));
+  // A bill without GST says so.
+  await page.goto(BASE + "/engineering/dashboard/create");
+  await page.locator(".eng-svc").first().waitFor({ timeout: 10000 });
+  await page.locator("#eng-truck-no").fill("TN01GS0002");
+  await page.locator("#eng-mechanic").focus(); await page.keyboard.press("ArrowDown");
+  await page.getByText("Ramesh", { exact: true }).last().click();
+  const nc2 = page.locator(".eng-svc").first();
+  await nc2.getByText("Select type", { exact: true }).click({ force: true });
+  await page.getByText("Turbo", { exact: true }).last().click();
+  await nc2.getByText("Select items").click({ force: true });
+  await page.locator(".rs__option").filter({ hasText: /^Hold set$/ }).click();
+  await page.keyboard.press("Escape");
+  await nc2.locator('input[placeholder="Rate"]').first().fill("400");
+  posted = null;
+  await page.getByRole("button", { name: "Save service" }).click();
+  for (let i = 0; i < 30 && !posted; i++) await page.waitForTimeout(100);
+  ok("eng gst: a bill left unticked saves as not a GST bill", JSON.stringify(posted?.gst) === JSON.stringify({ enabled: false }), JSON.stringify(posted?.gst));
 
   // Button/input recipe inside the service form: inputs and dropdowns share one 8px radius, footer buttons are r8 and >= 44px.
   await page.goto(BASE + "/engineering/dashboard/create");
@@ -838,6 +891,18 @@ async function run(type) {
     ok("eng: bill PDF layout: Billed to, Details, S.No + Particulars table, signatory; no Bill No", !/Bill No/.test(raw) && /\(BILLED TO\)/.test(raw) && /\(DETAILS\)/.test(raw) && /\(S.No\)/.test(raw) && /\(Particulars\)/.test(raw) && /\(Authorised signatory\)/.test(raw), "layout markers");
     ok("eng: bill PDF carries plate, group tag and totals, but not the mechanic", /TN 52 J 2622/.test(raw) && !/\(Ramesh\)/.test(raw) && !/\(Mechanic\)/.test(raw) && /\(TURBO · BS-3\)/.test(raw) && /\(Subtotal\)/.test(raw) && /\(Total\)/.test(raw) && /\(Discount\)/.test(raw), "content");
     ok("eng: bill PDF prints the owner's name under the company name when switched on", /\(Prop: R. Kumar\)/.test(raw), "no 'Prop: R. Kumar'");
+    ok("eng: a bill without GST prints no CGST / SGST lines", !/CGST|SGST/.test(raw));
+    // The same bill as a GST bill prints both tax lines with their rates, and the total with tax.
+    Object.assign(bill, { gst: { enabled: true, cgstRate: 9, sgstRate: 9, cgst: 436.5, sgst: 436.5 }, gstTotal: 873, netTotal: 5673, balance: 5673 });
+    await page.reload();
+    await page.getByText("TN52J2622").first().waitFor({ timeout: 10000 });
+    const dlG = page.waitForEvent("download", { timeout: 10000 }).catch(() => null);
+    await page.getByRole("button", { name: "Actions for TN52J2622" }).click();
+    await page.getByRole("menuitem", { name: "Print" }).click();
+    const dG = await dlG;
+    const rawG = dG ? readFileSync(await dG.path()).toString("latin1") : "";
+    ok("eng: a GST bill prints CGST @ 9% and SGST @ 9% and the total with tax", /\(CGST @ 9%\)/.test(rawG) && /\(SGST @ 9%\)/.test(rawG) && /5,673/.test(rawG), dG ? "lines missing" : "no download");
+    delete bill.gst; delete bill.gstTotal; Object.assign(bill, { netTotal: 4800, balance: 4800 });
     ok("eng: bill PDF no longer prints the old mockup extras (amount in words, PHONE / WHATSAPP band label)", !/Rupees Four Thousand/.test(raw) && !/PHONE \/ WHATSAPP/.test(raw), "legacy markers absent");
   }
   // Print options from Settings: GST No under the address, the company-name size, and "Others" lines with an amount only.
@@ -912,6 +977,7 @@ async function run(type) {
   await page.goto(BASE + "/settings");
   await page.getByRole("tab", { name: "Invoice" }).click();
   await page.locator("#eng-show-owner").waitFor({ timeout: 10000 });
+  ok("eng: Settings › Invoice has the CGST and SGST rates for GST bills", (await page.locator("#eng-gst-cgstRate").inputValue()) === "6" && (await page.locator("#eng-gst-sgstRate").inputValue()) === "6");
   ok("eng: Settings › Invoice has the owner name and a switch to print it", (await page.locator("#setting-engineering-invoice-ownerName").inputValue()) === "R. Kumar" && (await page.locator("#eng-show-owner").isChecked()));
   // Phone layouts: bills become cards, filters collapse into a sheet, Save stays reachable on the form.
   await page.setViewportSize({ width: 390, height: 844 });
@@ -931,6 +997,11 @@ async function run(type) {
   ok("eng: Save service is inside the viewport without scrolling (sticky bar)", !!saveBox && saveBox.y + saveBox.height <= 844 && saveBox.y >= 0, JSON.stringify(saveBox));
   const formOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   ok("eng: service form has no horizontal overflow at 390px", formOverflow <= 0, `overflow=${formOverflow}`);
+  await page.locator("#eng-gst").check();
+  await page.waitForTimeout(200);
+  const gstOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  const gstBoxes = await page.evaluate(() => ["eng-cgst-rate", "eng-cgst-amt", "eng-sgst-rate", "eng-sgst-amt"].map((id) => Math.round(document.getElementById(id).getBoundingClientRect().width)));
+  ok("eng gst: the GST fields fit a 390px phone (no sideways scroll, inputs usable)", gstOverflow <= 0 && gstBoxes.every((w) => w >= 60), `overflow=${gstOverflow} widths=${gstBoxes}`);
   await page.setViewportSize({ width: 1300, height: 1000 });
   ok("eng: no page errors", errors.length === 0, errors.join(" | "));
   await browser.close();

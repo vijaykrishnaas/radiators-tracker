@@ -94,3 +94,8 @@
 }
 
 /* Reduced motion: react-select's emotion styles carry a built-in control transition that the theme tokens do not reach. */
+
+/* GST card on the engineering bill: CGST and SGST rows, rate beside amount; one column on phones. */
+.eng-gst-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.eng-gst-row { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 12px; align-items: start; min-width: 0; }
+@media (max-width: 767.98px) { .eng-gst-grid { grid-template-columns: minmax(0, 1fr); } }

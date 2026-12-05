@@ -199,6 +199,8 @@ export const defaultSettings = {
     fyStartMonth: 4,
     // Mechanic bonus: a fixed ₹ per bill, paid in proportion to the amount collected (engbonus.dao.js).
     bonus: { mechanicAmount: 0 },
+    // GST rates a GST bill starts with (each bill can still change its CGST / SGST amounts).
+    gst: { cgstRate: 9, sgstRate: 9 },
     invoice: {
       billTitle: "CASH / CREDIT BILL",
       footerNote: "Thank you for your business",

@@ -148,6 +148,12 @@ const EngBilling = () => {
                 "Service Types": typesText(x),
                 "Items": itemsText(x),
                 "Total (₹)": x.total,
+                "GST bill": x.gst?.enabled ? "Yes" : "No",
+                "CGST %": x.gst?.enabled ? x.gst.cgstRate : "",
+                "CGST (₹)": x.gst?.enabled ? x.gst.cgst : 0,
+                "SGST %": x.gst?.enabled ? x.gst.sgstRate : "",
+                "SGST (₹)": x.gst?.enabled ? x.gst.sgst : 0,
+                "GST total (₹)": x.gstTotal ?? 0,
                 "Discount (₹)": x.discount ?? 0,
                 "Net (₹)": x.netTotal,
                 "Received (₹)": x.amountReceived,
@@ -181,6 +187,7 @@ const EngBilling = () => {
         { key: "si", header: "SI No", className: "nowrap tabular", cell: (_o, i) => (currentPage - 1) * limit + i + 1 },
         { key: "date", sortKey: "date", header: "Date", className: "nowrap tabular", cell: (o) => fmtDate(o.billDate) },
         { key: "truck", sortKey: "truck", header: labels.vehicleNo, className: "key nowrap", cell: (o) => o.vehicleNo },
+        { key: "addr", header: "Address", className: "text", cell: (o) => o.lorryAddress || <span className="t-muted">—</span> },
         { key: "mech", sortKey: "mech", header: labels.agent, className: "text", cell: (o) => o.mechanic },
         { key: "types", header: "Types", cell: (o) => (
             <span className="d-inline-flex flex-wrap gap-1">{typeNames(o).map((t) => <Badge key={t} tone="neutral">{t}</Badge>)}</span>
@@ -264,7 +271,7 @@ const EngBilling = () => {
                         to={`/engineering/dashboard/view/${o._id}`}
                         badge={<><PaymentBadge status={o.paymentStatus} />{waEnabled && <WaBadge wa={o.whatsapp} />}</>}
                         menu={rowMenu(o)}
-                        meta={[fmtDate(o.billDate), o.mechanic]}
+                        meta={[fmtDate(o.billDate), o.mechanic, ...(o.lorryAddress ? [o.lorryAddress] : [])]}
                         meta2={typeNames(o).join(", ")}
                         amounts={[
                             { label: "Total", value: money(o.netTotal) },

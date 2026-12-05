@@ -188,7 +188,8 @@ const SettingsPage = () => {
             const next: any = structuredClone(prev);
             const keys = path.split(".");
             let obj = next;
-            for (let i = 0; i < keys.length - 1; i++) obj = obj[keys[i]];
+            // A section an older company never stored (e.g. engineering.gst) is created on first change.
+            for (let i = 0; i < keys.length - 1; i++) obj = (obj[keys[i]] ??= {});
             obj[keys[keys.length - 1]] = value;
             return next;
         });
@@ -1044,6 +1045,20 @@ const SettingsPage = () => {
                                 </select>
                             </Field>
                             {textField("Owner name", "engineering.invoice.ownerName", draft.engineering.invoice.ownerName || "", "e.g. R. Kumar")}
+                        </div>
+                        <div className="form-grid mt-3">
+                            {(["cgstRate", "sgstRate"] as const).map((k) => {
+                                const id = `eng-gst-${k}`;
+                                const v = draft.engineering.gst?.[k];
+                                return (
+                                    <Field key={k} label={`${k === "cgstRate" ? "CGST" : "SGST"} rate for GST bills`} htmlFor={id}
+                                        help={k === "cgstRate" ? "A bill marked as a GST bill starts with these rates; its amounts can still be changed on the bill." : undefined}>
+                                        <AffixInput id={id} name={id} type="number" inputMode="decimal" className="num" suffix="%" min={0} max={100} step={0.5}
+                                            value={v === undefined || v === null ? 9 : v}
+                                            onChange={(e) => set(`engineering.gst.${k}`, e.target.value === "" ? 0 : Math.min(Math.max(Number(e.target.value) || 0, 0), 100))} />
+                                    </Field>
+                                );
+                            })}
                         </div>
                         <div className="mt-3">{invoiceSwitches("eng-", "engineering.invoice", draft.engineering.invoice)}</div>
                         <div className="form-grid mt-3">

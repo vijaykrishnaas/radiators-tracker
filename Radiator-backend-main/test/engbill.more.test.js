@@ -15,7 +15,7 @@ mock.module("../src/dao/settings.dao.js", {
   namedExports: { getSettings: async () => ({ engineering: catalog }) },
 });
 
-const { createEngBill, updateEngBill, recordEngPayment, lookupVehicle } = await import("../src/dao/engbill.dao.js");
+const { createEngBill, updateEngBill, recordEngPayment, lookupVehicle, getEngAnalytics } = await import("../src/dao/engbill.dao.js");
 
 const CLIENT = new ObjectId();
 
@@ -110,4 +110,55 @@ test("lookupVehicle returns the latest bill's address/phone, case-insensitive, t
   assert.equal(m.phone, "9894830886");
   assert.equal(await lookupVehicle(CLIENT, "TN00X0000"), null);
   assert.equal(await lookupVehicle(CLIENT, ""), null);
+});
+
+// ---- GST (CGST + SGST) ----------------------------------------------------
+
+test("GST is off unless asked for: no tax, net = services total", async () => {
+  const b = await createEngBill(CLIENT, bill());
+  assert.deepEqual([b.gst.enabled, b.gstTotal, b.total, b.netTotal], [false, 0, 1000, 1000]);
+});
+
+test("a GST bill works out CGST and SGST on the services total at the Settings rates, and adds them to what is due", async () => {
+  catalog.gst = { cgstRate: 9, sgstRate: 9 };
+  const b = await createEngBill(CLIENT, bill({ gst: { enabled: true } }));
+  assert.deepEqual(b.gst, { enabled: true, cgstRate: 9, sgstRate: 9, cgst: 90, sgst: 90 });
+  assert.deepEqual([b.total, b.gstTotal, b.netTotal, b.balance], [1000, 180, 1180, 1180]);
+  assert.equal(b.grossProfit, 1000, "tax is not profit");
+});
+
+test("typed CGST / SGST amounts are kept; rates from the bill win over Settings; bad values are refused", async () => {
+  catalog.gst = { cgstRate: 9, sgstRate: 9 };
+  const b = await createEngBill(CLIENT, bill({ gst: { enabled: true, cgstRate: 6, sgstRate: 6, cgst: 60.5, sgst: 59.5 } }));
+  assert.deepEqual([b.gst.cgst, b.gst.sgst, b.netTotal], [60.5, 59.5, 1120]);
+  await assert.rejects(createEngBill(CLIENT, bill({ gst: { enabled: true, cgstRate: 120 } })), /CGST % can't be more than 100%/);
+  await assert.rejects(createEngBill(CLIENT, bill({ gst: { enabled: true, cgst: "abc" } })), (e) => e.statusCode === 400);
+});
+
+test("a discount and payments work on the total with GST; the tax stays as saved", async () => {
+  const b = await createEngBill(CLIENT, bill({ gst: { enabled: true, cgstRate: 9, sgstRate: 9 } }));
+  const p1 = await recordEngPayment(CLIENT, b._id, { amount: 1000, discount: 80 });
+  assert.deepEqual([p1.gst.cgst, p1.gstTotal, p1.discount, p1.netTotal, p1.amountReceived, p1.balance, p1.paymentStatus], [90, 180, 80, 1100, 1000, 100, "Partial"]);
+  const p2 = await recordEngPayment(CLIENT, b._id, { amount: 100 });
+  assert.equal(p2.paymentStatus, "Received");
+});
+
+test("editing: leaving GST out keeps it; turning it off removes it; turning it on works it out", async () => {
+  const b = await createEngBill(CLIENT, bill({ gst: { enabled: true, cgstRate: 9, sgstRate: 9, cgst: 100, sgst: 80 } }));
+  const kept = await updateEngBill(CLIENT, String(b._id), bill());
+  assert.deepEqual([kept.gst.cgst, kept.gst.sgst, kept.netTotal], [100, 80, 1180]);
+  const off = await updateEngBill(CLIENT, String(b._id), bill({ gst: { enabled: false } }));
+  assert.deepEqual([off.gst.enabled, off.gstTotal, off.netTotal], [false, 0, 1000]);
+  const on = await updateEngBill(CLIENT, String(b._id), bill({ gst: { enabled: true, cgstRate: 2.5, sgstRate: 2.5 } }));
+  assert.deepEqual([on.gst.cgst, on.gst.sgst, on.netTotal], [25, 25, 1050]);
+});
+
+test("dashboard: billed leaves GST out, outstanding is what customers still owe (GST included)", async () => {
+  await createEngBill(CLIENT, bill({ gst: { enabled: true, cgstRate: 9, sgstRate: 9 } })); // 1000 + 180
+  const plain = await createEngBill(CLIENT, bill());                                       // 1000
+  await recordEngPayment(CLIENT, plain._id, { amount: 400 });
+  const { kpis, byMonth, byMechanic } = await getEngAnalytics(CLIENT, {});
+  assert.deepEqual([kpis.totalBills, kpis.totalBilled, kpis.totalReceived, kpis.totalOutstanding, kpis.totalGst], [2, 2000, 400, 1780, 180]);
+  assert.equal(byMonth[0].billed, 2000);
+  assert.equal(byMechanic[0].billed, 2000);
 });

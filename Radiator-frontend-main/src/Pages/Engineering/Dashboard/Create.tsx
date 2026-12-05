@@ -51,6 +51,11 @@ const EngCreate = () => {
     // One BS model for the whole bill (header select). Cards still carry it so the saved payload shape is unchanged.
     const [billBs, setBillBs] = useState("");
     const [discount, setDiscount] = useState("");
+    // GST bill (off by default): rates start from Settings; an amount typed by hand is kept (override) until "Recalculate".
+    const gstDefaults = settings.engineering?.gst || {};
+    const [gstOn, setGstOn] = useState(false);
+    const [gstRates, setGstRates] = useState({ cgst: String(gstDefaults.cgstRate ?? 9), sgst: String(gstDefaults.sgstRate ?? 9) });
+    const [gstOverride, setGstOverride] = useState<{ cgst: string | null; sgst: string | null }>({ cgst: null, sgst: null });
     const [mechanics, setMechanics] = useState<string[]>([]);
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [savedBill, setSavedBill] = useState<EngBill | null>(null);
@@ -88,6 +93,13 @@ const EngCreate = () => {
                     })),
                 })));
                 setDiscount(bill.discount ? String(bill.discount) : "");
+                if (bill.gst?.enabled) {
+                    const base = Number(bill.total) || 0;
+                    const keep = (amt: number, rate: number) => (round2((base * rate) / 100) === round2(Number(amt) || 0) ? null : String(amt));
+                    setGstOn(true);
+                    setGstRates({ cgst: String(bill.gst.cgstRate), sgst: String(bill.gst.sgstRate) });
+                    setGstOverride({ cgst: keep(bill.gst.cgst, bill.gst.cgstRate), sgst: keep(bill.gst.sgst, bill.gst.sgstRate) });
+                }
             } catch (e: any) {
                 callAlertMsg(e?.message || "Error loading bill", "error");
             } finally {
@@ -193,8 +205,10 @@ const EngCreate = () => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [cards]);
     const total = round2(Object.values(typeTotals).reduce((a, b) => a + b, 0));
-    const disc = Math.min(Math.max(Number(discount) || 0, 0), total);
-    const net = round2(total - disc);
+    const gstAmount = (k: "cgst" | "sgst") => gstOverride[k] ?? String(round2((total * (Number(gstRates[k]) || 0)) / 100));
+    const gstTotal = gstOn ? round2((Number(gstAmount("cgst")) || 0) + (Number(gstAmount("sgst")) || 0)) : 0;
+    const disc = Math.min(Math.max(Number(discount) || 0, 0), round2(total + gstTotal));
+    const net = round2(total + gstTotal - disc);
 
     const validate = () => {
         const e: Record<string, string> = {};
@@ -209,6 +223,14 @@ const EngCreate = () => {
             if (!r.requiresComment && !(Number(r.qty) > 0)) e[`q${c.key}-${r.item}`] = "Qty must be more than 0";
             if (String(r.rate).trim() === "" || !(Number(r.rate) >= 0)) e[`r${c.key}-${r.item}`] = r.requiresComment ? "Enter the amount" : billBs ? "Enter a rate" : "Choose a BS model or enter a rate";
         }));
+        if (gstOn) {
+            (["cgst", "sgst"] as const).forEach((k) => {
+                const rate = Number(gstRates[k]);
+                if (String(gstRates[k]).trim() === "" || !(rate >= 0 && rate <= 100)) e[`${k}Rate`] = "Enter a rate from 0 to 100";
+                const amt = gstAmount(k);
+                if (String(amt).trim() === "" || !(Number(amt) >= 0)) e[`${k}Amt`] = "Enter the amount";
+            });
+        }
         setErrors(e);
         return Object.keys(e).length === 0;
     };
@@ -262,6 +284,9 @@ const EngCreate = () => {
                 })),
                 // Payment fields are no longer on this form. New bills start unpaid; when editing they are left out so the
                 // server keeps what is stored (and a payment recorded elsewhere meanwhile is not overwritten).
+                gst: gstOn
+                    ? { enabled: true, cgstRate: Number(gstRates.cgst), sgstRate: Number(gstRates.sgst), cgst: Number(gstAmount("cgst")), sgst: Number(gstAmount("sgst")) }
+                    : { enabled: false },
                 ...(isEdit ? {} : { discount: 0, amountReceived: 0, paymentMode: "cash" }),
             };
             const res = isEdit ? await putData(`engbills/${id}`, payload) : await postData("engbills", payload);
@@ -472,6 +497,46 @@ const EngCreate = () => {
                                 );
                             })}
                         </div>
+                    </div>
+                </section>
+
+                <section className="card" aria-label="GST">
+                    <div className="card-body">
+                        <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                            <label className="form-check d-flex align-items-center gap-2 m-0" htmlFor="eng-gst">
+                                <input id="eng-gst" type="checkbox" className="form-check-input m-0" checked={gstOn} disabled={isView}
+                                    onChange={(e) => setGstOn(e.target.checked)} />
+                                <span className="t-semibold">GST bill</span>
+                                <span className="t-sm t-muted">(adds CGST and SGST)</span>
+                            </label>
+                            {gstOn && <span className="t-sm t-muted tabular">Services {money(total)} + GST {money(gstTotal)} = {money(round2(total + gstTotal))}</span>}
+                        </div>
+                        {gstOn && (
+                            <div className="eng-gst-grid mt-3">
+                                {(["cgst", "sgst"] as const).map((k) => {
+                                    const name = k.toUpperCase();
+                                    return (
+                                        <div key={k} className="eng-gst-row">
+                                            <Field label={`${name} rate`} htmlFor={`eng-${k}-rate`} error={errors[`${k}Rate`]}>
+                                                <AffixInput id={`eng-${k}-rate`} type="number" inputMode="decimal" className="num tabular" suffix="%" min={0} max={100} step={0.5}
+                                                    value={gstRates[k]} disabled={isView} invalid={!!errors[`${k}Rate`]}
+                                                    onChange={(e) => { setGstRates((r) => ({ ...r, [k]: e.target.value })); setGstOverride((o) => ({ ...o, [k]: null })); clearErr(`${k}Rate`); clearErr(`${k}Amt`); }} />
+                                            </Field>
+                                            <Field label={`${name} amount`} htmlFor={`eng-${k}-amt`} error={errors[`${k}Amt`]}
+                                                help={!isView && gstOverride[k] !== null ? (
+                                                    <button type="button" className="btn btn-link p-0 align-baseline t-sm" onClick={() => { setGstOverride((o) => ({ ...o, [k]: null })); clearErr(`${k}Amt`); }}>
+                                                        Recalculate ({money(round2((total * (Number(gstRates[k]) || 0)) / 100))})
+                                                    </button>
+                                                ) : undefined}>
+                                                <AffixInput id={`eng-${k}-amt`} type="number" inputMode="decimal" className="num tabular" prefix="₹" min={0} step={0.01}
+                                                    value={gstAmount(k)} disabled={isView} invalid={!!errors[`${k}Amt`]}
+                                                    onChange={(e) => { setGstOverride((o) => ({ ...o, [k]: e.target.value })); clearErr(`${k}Amt`); }} />
+                                            </Field>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
                     </div>
                 </section>
             </div>

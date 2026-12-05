@@ -21,6 +21,8 @@ export type EngService = {
     subtotal: number;
 };
 
+export type EngGst = { enabled: boolean; cgstRate: number; sgstRate: number; cgst: number; sgst: number };
+
 export type EngPaymentStatus = "Not Received" | "Partial" | "Received";
 
 export type EngBill = {
@@ -36,6 +38,9 @@ export type EngBill = {
     total: number;
     costTotal?: number;
     grossProfit?: number;
+    /** GST bill: CGST + SGST on the services total (amounts as saved on the bill). */
+    gst?: EngGst;
+    gstTotal?: number;
     discount: number;
     netTotal: number;
     amountReceived: number;
