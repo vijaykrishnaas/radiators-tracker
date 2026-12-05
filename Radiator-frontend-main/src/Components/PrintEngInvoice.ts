@@ -50,7 +50,10 @@ export const printEngInvoice = async (bill: EngBill, settings: AppSettings, opts
 
     const gross = Number(bill.total ?? (bill.services || []).reduce((sum, s) => sum + Number(s.subtotal || 0), 0));
     const discount = Math.max(Number(bill.discount || 0), 0);
-    const net = Number(bill.netTotal ?? Math.max(gross - discount, 0));
+    // GST bill: CGST + SGST as saved on the bill (each printed with its rate).
+    const tax = bill.gst?.enabled ? bill.gst : null;
+    const gstTotal = tax ? Number(tax.cgst || 0) + Number(tax.sgst || 0) : 0;
+    const net = Number(bill.netTotal ?? Math.max(gross + gstTotal - discount, 0));
     const received = Number(bill.amountReceived || 0);
     const pending = Number(bill.balance ?? Math.max(net - received, 0));
     const billDateObj = bill.billDate ? new Date(bill.billDate) : new Date();
@@ -173,7 +176,7 @@ export const printEngInvoice = async (bill: EngBill, settings: AppSettings, opts
     const valX = W - M;
     const labX = W - 58;
     // Keep the totals together: if they would run into the signature block, move to a new page.
-    if (ty + 22 > H - 46) { doc.addPage(); ty = M + 8; }
+    if (ty + 22 + (tax ? 10 : 0) > H - 46) { doc.addPage(); ty = M + 8; }
     const row = (label: string, val: string, opt: { bold?: boolean; size?: number; lc?: RGB; vc?: RGB; gap?: number } = {}) => {
         doc.setFont("helvetica", opt.bold ? "bold" : "normal");
         doc.setFontSize(opt.size || 8);
@@ -182,6 +185,11 @@ export const printEngInvoice = async (bill: EngBill, settings: AppSettings, opts
         ty += opt.gap || 5;
     };
     row("Subtotal", rs(gross));
+    const pct = (r: number) => `${Number(r || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}%`;
+    if (tax) {
+        row(`CGST @ ${pct(tax.cgstRate)}`, rs(tax.cgst));
+        row(`SGST @ ${pct(tax.sgstRate)}`, rs(tax.sgst));
+    }
     if (discount > 0) row("Discount", `- ${rs(discount)}`);
     drawRGB(hair); doc.setLineWidth(0.3); doc.line(labX, ty - 2.6, valX, ty - 2.6); ty += 1.5;
     row("Total", rs(net), { bold: true, size: 9.5, lc: ink });
