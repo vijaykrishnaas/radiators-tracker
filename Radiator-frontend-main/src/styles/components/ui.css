@@ -18,6 +18,8 @@
 .t-semibold { font-weight: var(--weight-semibold); }
 .t-success { color: var(--success-700); }
 .t-error { color: var(--error-600); }
+.t-warning { color: var(--warning-700); }
+:root[data-theme="dark"] .t-warning { color: var(--warning-300); }
 .t-brand { color: var(--brand-text); }
 .t-mono { font-family: var(--font-mono); font-size: var(--text-sm); }
 .tabular { font-variant-numeric: tabular-nums; }

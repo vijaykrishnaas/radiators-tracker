@@ -106,6 +106,7 @@ const dialogText = async () => (await page.getByRole("dialog").innerText()).repl
 // ---- Export: one click, the whole company as one zip ----
 await openBackup("Sri Murugan Engineering");
 await page.getByTestId("backup-export-text").waitFor({ timeout: 10000 });
+if (process.env.E2E_SHOTS) await page.screenshot({ path: join(process.env.E2E_SHOTS, "backup-export.png") });
 ok("admin: export says it takes everything, with the record count, and asks nothing else", /Downloads everything for Sri Murugan Engineering \(\d+ records/.test(await dialogText()) && (await page.getByRole("dialog").locator('input[type="checkbox"]').count()) === 0, (await dialogText()).slice(0, 240));
 const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 15000 }), page.getByRole("button", { name: "Download backup (.zip)" }).click()]);
 const dir = mkdtempSync(join(tmpdir(), "svr-backup-"));
@@ -129,7 +130,14 @@ await page.getByRole("button", { name: "Import", exact: true }).click();
 const confirmBox = page.getByRole("dialog").filter({ hasText: "Import into Sri Murugan Engineering?" });
 await confirmBox.waitFor({ timeout: 5000 });
 const confirmText = (await confirmBox.innerText()).replace(/\s+/g, " ");
-ok("admin: import asks first, naming the file, where it came from and the company it goes into", new RegExp(`File ${dl.suggestedFilename().replace(/\./g, "\\.")}, from Sri Murugan Engineering \\(smew\\), will be imported into Sri Murugan Engineering \\(smew\\)`).test(confirmText), confirmText);
+if (process.env.E2E_SHOTS) {
+  await page.screenshot({ path: join(process.env.E2E_SHOTS, "backup-confirm-desktop.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: join(process.env.E2E_SHOTS, "backup-confirm-phone.png") });
+  await page.setViewportSize({ width: 1300, height: 1000 });
+}
+ok("admin: import asks first, naming the file, where it came from and the company it goes into", confirmText.includes(`File: ${dl.suggestedFilename()} From: Sri Murugan Engineering (smew) Into: Sri Murugan Engineering (smew)`), confirmText);
+ok("admin: … and points out when the file is from the same company", /This file is from this same company/.test(confirmText));
 ok("admin: nothing is imported before the confirmation", lastImport === null);
 await confirmBox.getByRole("button", { name: "Import", exact: true }).click();
 await page.getByText(/Bills and challans: \d+ added/).waitFor({ timeout: 10000 });

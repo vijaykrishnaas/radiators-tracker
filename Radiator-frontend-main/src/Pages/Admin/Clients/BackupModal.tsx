@@ -146,7 +146,7 @@ export default function BackupModal({ client, onClose }: { client: ClientRow; on
                             <ul className="m-0 ps-3">
                                 <li>new records are added; bills from another company get numbers after this company's last bill;</li>
                                 <li>a record that changed in the file since it was imported is updated, unless it was also changed here: changes made here are never overwritten;</li>
-                                <li>settings: what this company lacks (mechanics, catalog items, prices…) is added, its own values are kept;</li>
+                                <li>settings: anything not set here yet (still blank or at the default) is taken from the file, and missing mechanics, catalog items, prices… are added; values set here are kept;</li>
                                 <li>images are added only where this company has none;</li>
                                 <li>nothing is ever deleted.</li>
                             </ul>
@@ -172,7 +172,7 @@ export default function BackupModal({ client, onClose }: { client: ClientRow; on
                                 {Object.entries(results).map(([k, r]) => (
                                     <p key={k} className="t-sm m-0">
                                         <strong className="t-strong">{r.label}:</strong> {r.added} added
-                                        {r.merged?.length ? `; added what was missing to: ${r.merged.join(", ")}` : r.updated ? `, ${r.updated} updated from the file` : ""}
+                                        {r.merged?.length ? `; brought in from the file: ${r.merged.join(", ")}` : r.updated ? `, ${r.updated} updated from the file` : ""}
                                         {r.alreadyThere ? `, ${r.alreadyThere} already here` : ""}
                                         {r.keptHere ? `, ${r.keptHere} changed here since the import (kept)` : ""}
                                         {r.conflicts ? `, ${r.conflicts} changed in both places (kept as here; check them)` : ""}
@@ -189,7 +189,17 @@ export default function BackupModal({ client, onClose }: { client: ClientRow; on
             <ConfirmDialog
                 open={confirmOpen}
                 title={`Import into ${client.name}?`}
-                message={file && <>File <strong className="t-strong">{file.name}</strong>, from {fromText(file)}, will be imported into <strong className="t-strong">{client.name}</strong>{client.code ? ` (${client.code})` : ""}. Nothing is deleted.</>}
+                message={file && (
+                    <span className="d-grid gap-1" data-testid="backup-confirm">
+                        <span>File: <strong className="t-strong">{file.name}</strong></span>
+                        <span>From: <strong className="t-strong">{fromText(file)}</strong></span>
+                        <span>Into: <strong className="t-strong">{client.name}{client.code ? ` (${client.code})` : ""}</strong></span>
+                        {file.from.code && file.from.code === client.code && (
+                            <span className="t-warning">This file is from this same company: only records missing here come back.</span>
+                        )}
+                        <span>Nothing is deleted.</span>
+                    </span>
+                )}
                 confirmLabel="Import"
                 busyLabel="Importing…"
                 danger={false}

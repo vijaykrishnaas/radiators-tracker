@@ -241,3 +241,52 @@ test("a record imported before changes were tracked gets its mark when it still 
   assert.equal(r2.bills.updated, 1);
   assert.equal(prodBills()[0].amountReceived, 250);
 });
+
+test("settings still at the app's defaults take the file's values; values production changed are kept", async () => {
+  const { defaultSettings } = await import("../src/config/defaultSettings.js");
+  const prodSettings = structuredClone(defaultSettings);
+  prodSettings._id = PRD;
+  prodSettings.businessType = "engineering";
+  prodSettings.company.name = "SME Production";            // set at provisioning
+  prodSettings.engineering.invoice.footerNote = "Prod note"; // changed in production
+  const stagingSettings = structuredClone(defaultSettings);
+  stagingSettings._id = STG;
+  stagingSettings.businessType = "engineering";
+  stagingSettings.company.name = "SME Staging";
+  stagingSettings.engineering.bonus.mechanicAmount = 500;     // production still has the default 0
+  stagingSettings.engineering.invoice.billTitle = "TAX INVOICE";
+  stagingSettings.engineering.invoice.footerNote = "Staging note";
+  stagingSettings.engineering.serviceTypes = [{ label: "Turbo only", value: "turbo-only", items: [] }];
+  stagingSettings.automobile.units = ["pcs"];                 // a list production never touched
+  const { merged } = mergeSettings(prodSettings, stagingSettings);
+  assert.equal(merged.company.name, "SME Production");
+  assert.equal(merged.engineering.invoice.footerNote, "Prod note");
+  assert.equal(merged.engineering.bonus.mechanicAmount, 500);
+  assert.equal(merged.engineering.invoice.billTitle, "TAX INVOICE");
+  assert.deepEqual(merged.engineering.serviceTypes.map((t) => t.value), ["turbo-only"], "an untouched default catalog is replaced by the staging one");
+  assert.deepEqual(merged.automobile.units, ["pcs"]);
+});
+
+test("settings into a company that has none: defaults first (right company type), no staging image links or WhatsApp", async () => {
+  onStaging();
+  await fakeDb.collection("settings").insertOne({ _id: STG, businessType: "engineering", company: { name: "SME", logoUrl: "/public/clients/smew-stg/logo?v=1" }, whatsapp: { ownerPhone: "9876500000" }, mechanics: ["Ravi"] });
+  const backup = file(await exportBackup(STG, stg, ["settings"]));
+  onProduction();
+  await importBackup(PRD, prd, backup, ["settings"]);
+  const s = await fakeDb.collection("settings").findOne({ _id: PRD });
+  assert.equal(s.businessType, "engineering");
+  assert.deepEqual(s.mechanics, ["Ravi"]);
+  assert.equal(s.company.logoUrl || "", "", "no link to staging's images");
+  assert.equal(s.whatsapp?.ownerPhone || "", "", "WhatsApp is set up separately");
+  assert.ok(s.invoice && s.engineering, "the full defaults are there");
+});
+
+test("bills moved into a company with no bills yet start at its own first bill number (paper book at 802)", async () => {
+  await stagingBill({ billNo: 1 });
+  await stagingBill({ billNo: 2, vehicleNo: "TN01AB1234" });
+  await onProductionDo((db) => db.collection("settings").insertOne({ _id: PRD, businessType: "engineering", engineering: { billStartNumber: 802 } }));
+  await importIntoProduction(await exportFromStaging(["bills"]), ["bills"]);
+  assert.deepEqual(prodBills().map((b) => b.billNo).sort(), [802, 803]);
+  onProduction();
+  assert.equal((await fakeDb.collection("counters").findOne({ _id: PRD })).engbill, 803, "the next bill made here is 804");
+});

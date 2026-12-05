@@ -3,7 +3,8 @@ import { BSON } from "mongodb";
 import { connectDB } from "../config/db.js";
 import { assertClientId, toClientId } from "../utils/tenant.js";
 import { readAsset, saveAsset, findAssetFile } from "./logo.dao.js";
-import { getSettings } from "./settings.dao.js";
+import { getSettings, seedSettingsForClient } from "./settings.dao.js";
+import { defaultSettings } from "../config/defaultSettings.js";
 
 const { EJSON } = BSON;
 
@@ -120,6 +121,8 @@ export function describeBackup(backup) {
 
 // Bill collections that carry a running number, and the counter each draws from.
 const NUMBERED = { autobills: "autobill", engbills: "engbill", tyrebills: "tyrebill" };
+// Where each one's "first bill number" setting lives.
+const START_NUMBER = { autobills: "automobile", engbills: "engineering", tyrebills: "tyre" };
 
 const nameKey = (n) => String(n || "").trim().toLowerCase().replace(/\s+/g, " ");
 
@@ -153,10 +156,14 @@ export function fingerprint(doc) {
 }
 
 // ---- settings merge -----------------------------------------------------------------------------------------------
-// Adds what this company's settings don't have yet from the file's settings, and never changes a value it already
-// has: lists (mechanics, labour, units, catalog items, BS models, brands, …) gain the entries they lack; an entry
-// already here (same id, or same name) gains only the fields it is missing (e.g. a price for another BS model);
-// blank fields are filled. Image links, the company type and the id are left alone.
+// Brings in from the file's settings everything this company hasn't set itself, and never changes what it has set:
+//  - a value still blank, or still at the app's default (e.g. a ₹0 bonus, the default bill title or catalog), takes
+//    the file's value; a value this company changed is kept;
+//  - lists this company changed (mechanics, labour, units, catalog items, BS models, brands, …) gain the entries
+//    they lack; an entry already here (same id, or same name) gains only the fields it is missing (e.g. a price for
+//    another BS model).
+// Image links, the company type, the id and WhatsApp are left alone. (A value a company set back to exactly the
+// default can't be told apart from one never set: it takes the file's value too.)
 const SKIP_SETTINGS = new Set(["_id", "businessType", "logoUrl", "qrUrl", "signatureUrl", "loginBgUrl"]);
 // WhatsApp is set up separately in each environment (owner number, which messages go out): never merged.
 const SKIP_TOP = new Set(["whatsapp"]);
@@ -164,17 +171,22 @@ const isPlain = (v) => v && typeof v === "object" && !Array.isArray(v) && !(v in
 const isEmpty = (v) => v === undefined || (typeof v === "string" && v.trim() === "");
 const entryKey = (e) => (isPlain(e) ? (e.value != null ? `v:${e.value}` : e.label != null ? `l:${nameKey(e.label)}` : `j:${stable(e)}`) : `s:${nameKey(e)}`);
 
-function mergeInto(target, source, path, changes) {
+const same = (a, b) => stable(a) === stable(b);
+
+function mergeInto(target, source, path, changes, defaults) {
   for (const [k, sv] of Object.entries(source || {})) {
     if (SKIP_SETTINGS.has(k) || (!path && SKIP_TOP.has(k))) continue;
     const at = path ? `${path}.${k}` : k;
     const tv = target[k];
-    if (isEmpty(tv)) {
-      if (isEmpty(sv)) continue;
+    const dv = isPlain(defaults) ? defaults[k] : undefined;
+    // Still blank, or still exactly the app's default (and the file has something else): not set here yet.
+    const unset = isEmpty(tv) || (dv !== undefined && !isPlain(tv) && same(tv, dv));
+    if (unset) {
+      if (isEmpty(sv) || same(tv, sv)) continue;
       target[k] = structuredClone(sv);
       changes.push(at);
     } else if (isPlain(tv) && isPlain(sv)) {
-      mergeInto(tv, sv, at, changes);
+      mergeInto(tv, sv, at, changes, dv);
     } else if (Array.isArray(tv) && Array.isArray(sv)) {
       for (const se of sv) {
         // An entry already here: same id, or (for named entries) the same name under another id.
@@ -201,7 +213,7 @@ export function mergeSettings(target, source) {
   const { _id, ...rest } = target;
   const merged = { _id, ...structuredClone(rest) };
   const changes = [];
-  mergeInto(merged, source, "", changes);
+  mergeInto(merged, source, "", changes, defaultSettings);
   return { merged, changes };
 }
 
@@ -294,12 +306,8 @@ export async function importBackup(clientId, client, backup, sections, { update 
       }
       if (coll === "settings") {
         if (!docs.length) continue;
-        const current = await c.findOne({ _id: cid });
-        if (!current) {
-          await c.insertOne({ ...docs[0], _id: cid, businessType: toType || docs[0].businessType });
-          r.added += 1;
-          continue;
-        }
+        // A company without settings gets the app's defaults first (as at provisioning); the file is merged into them.
+        const current = (await c.findOne({ _id: cid })) || await seedSettingsForClient(cid, client?.name || "", toType || docs[0].businessType);
         const { merged, changes } = mergeSettings(current, docs[0]);
         if (!changes.length) { r.alreadyThere += 1; continue; }
         const { _id, ...rest } = merged;
@@ -352,8 +360,11 @@ export async function importBackup(clientId, client, backup, sections, { update 
       if (NUMBERED[coll] && !sameCompany && fresh.length) {
         const counterKey = NUMBERED[coll];
         const counter = (await db.collection("counters").findOne({ _id: cid })) || {};
-        const own = await c.find({ clientId: cid }).toArray();
-        let next = Math.max(Number(counter[counterKey]) || 0, ...own.map((b) => Number(b.billNo) || 0));
+        const own = await c.find({ clientId: cid }).project({ billNo: 1 }).toArray();
+        // A first bill number set here (e.g. a paper bill book at 802) is respected, as for a bill made here.
+        const here = await db.collection("settings").findOne({ _id: cid });
+        const start = Number(here?.[START_NUMBER[coll]]?.billStartNumber) || 1;
+        let next = Math.max(Number(counter[counterKey]) || 0, start - 1, ...own.map((b) => Number(b.billNo) || 0));
         fresh.sort((a, b) => (Number(a.billNo) || 0) - (Number(b.billNo) || 0) || new Date(a.billDate) - new Date(b.billDate));
         for (const doc of fresh) {
           next += 1;
