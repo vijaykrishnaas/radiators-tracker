@@ -7,7 +7,7 @@ import {
     type BackupCounts, type BackupResult, type BackupSection, type ClientRow,
 } from "../../../Services/AdminApi";
 
-const ORDER: BackupSection[] = ["bills", "inventory", "bonuses", "expenses", "salary", "settings"];
+const ORDER: BackupSection[] = ["bills", "inventory", "bonuses", "expenses", "salary", "settings", "images"];
 const BACKUP_FORMAT = "svr-company-backup";
 // Records that only make sense in the company type they were made in (the server refuses them across types).
 const TYPE_BOUND: BackupSection[] = ["bills", "inventory", "bonuses", "settings"];
@@ -34,6 +34,7 @@ const COLLECTIONS: Record<BackupSection, string[]> = {
     expenses: ["expenses"],
     salary: ["employees", "attendance", "advances", "salaryPeriods"],
     settings: ["settings", "counters"],
+    images: ["images"],
 };
 const LABELS: Record<BackupSection, string> = {
     bills: "Bills and challans",
@@ -42,6 +43,7 @@ const LABELS: Record<BackupSection, string> = {
     expenses: "Expenses",
     salary: "Salary (employees, attendance, advances, settled periods)",
     settings: "Settings and bill numbering",
+    images: "Images (logo, payment QR, signature, login background)",
 };
 const countFor = (backup: any, key: BackupSection) =>
     COLLECTIONS[key].reduce((n, c) => n + (Array.isArray(backup.data?.[c]) ? backup.data[c].length : 0), 0);
@@ -76,6 +78,8 @@ export default function BackupModal({ client, onClose }: { client: ClientRow; on
     const [file, setFile] = useState<FileInfo | null>(null);
     const [fileError, setFileError] = useState("");
     const [results, setResults] = useState<BackupResult | null>(null);
+    // Bring records the file changed since they were imported up to date (records changed here are never overwritten).
+    const [update, setUpdate] = useState(true);
     const fileRef = useRef<HTMLInputElement>(null);
 
     useEffect(() => {
@@ -133,7 +137,7 @@ export default function BackupModal({ client, onClose }: { client: ClientRow; on
         if (!sections.length) { callAlertMsg("Choose at least one section", "error"); return; }
         setBusy(true);
         try {
-            const res: any = await importBackupFile(client._id, file.backup, sections);
+            const res: any = await importBackupFile(client._id, file.backup, sections, update);
             setResults(res.results);
             callAlertMsg(res.message || "Imported", "success");
             getBackupSummary(client._id).then((r: any) => setCounts(r.sections)).catch(() => {});
@@ -181,9 +185,10 @@ export default function BackupModal({ client, onClose }: { client: ClientRow; on
                 {mode === "import" && (
                     <>
                         <p className="t-sm t-muted m-0">
-                            Adds the records from a backup file to <strong className="t-strong">{client.name}</strong>. Records already here are
-                            left as they are; nothing is overwritten or deleted. From another company (e.g. staging), bills are numbered after this
-                            company's last bill, employees with the same name are treated as the same person, and this company's settings are kept.
+                            Adds the records from a backup file to <strong className="t-strong">{client.name}</strong>; nothing is ever deleted.
+                            From another company (e.g. staging), bills are numbered after this company's last bill, employees with the same name are
+                            treated as the same person, settings are merged (this company's own values are kept, what it lacks is added), and
+                            images are added only where this company has none.
                         </p>
                         <input ref={fileRef} type="file" accept="application/json,.json" className="d-none" tabIndex={-1} aria-hidden="true" onChange={onFile} />
                         <button type="button" className="btn btn-secondary justify-self-start" onClick={() => fileRef.current?.click()} disabled={busy}>
@@ -203,6 +208,13 @@ export default function BackupModal({ client, onClose }: { client: ClientRow; on
                                     </Callout>
                                 )}
                                 <SectionList counts={file.counts} picked={picked} toggle={toggle} idPrefix="bk-in" locked={otherType ? TYPE_BOUND : []} />
+                                <label className="form-check d-flex align-items-start gap-2 m-0" htmlFor="bk-update">
+                                    <input id="bk-update" type="checkbox" className="form-check-input m-0 mt-1" checked={update} onChange={(e) => setUpdate(e.target.checked)} />
+                                    <span>
+                                        Update records that changed in the file since they were imported
+                                        <span className="d-block t-sm t-muted">A record changed here since its import is never overwritten; one changed in both places is listed and kept as it is here.</span>
+                                    </span>
+                                </label>
                             </>
                         )}
                         {results && (
@@ -210,7 +222,10 @@ export default function BackupModal({ client, onClose }: { client: ClientRow; on
                                 {Object.entries(results).map(([k, r]) => (
                                     <p key={k} className="t-sm m-0">
                                         <strong className="t-strong">{r.label}:</strong> {r.added} added
+                                        {r.merged?.length ? `; added what was missing to: ${r.merged.join(", ")}` : r.updated ? `, ${r.updated} updated from the file` : ""}
                                         {r.alreadyThere ? `, ${r.alreadyThere} already here` : ""}
+                                        {r.keptHere ? `, ${r.keptHere} changed here since the import (kept)` : ""}
+                                        {r.conflicts ? `, ${r.conflicts} changed in both places (kept as here; check them)` : ""}
                                         {r.renumbered ? ` (given new numbers after this company's last bill; the old number still finds them)` : ""}
                                         {r.matched ? `, ${r.matched} employee${r.matched === 1 ? "" : "s"} matched by name (their records added to the existing employee)` : ""}
                                         {r.otherCompany ? `, ${r.otherCompany} skipped (still in another company)` : ""}

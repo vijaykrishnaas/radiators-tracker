@@ -268,8 +268,8 @@ router.post("/clients/:id/backup/import", async (req, res, next) => {
   try {
     const client = await getClientById(req.params.id);
     if (!client) return res.status(404).json({ success: false, message: "Client not found" });
-    const { backup, sections } = req.body || {};
-    const results = await importBackup(client._id, client, backup, sections);
+    const { backup, sections, update } = req.body || {};
+    const results = await importBackup(client._id, client, backup, sections, { update: update === true });
     await logAudit({
       action: "client.backup.import",
       clientId: client._id, clientCode: client.code,
@@ -277,7 +277,9 @@ router.post("/clients/:id/backup/import", async (req, res, next) => {
       details: { from: backup?.company?.code || "", sections: Object.keys(results), results },
     });
     const added = Object.values(results).reduce((n, r) => n + r.added, 0);
-    res.json({ success: true, message: `${added} record${added === 1 ? "" : "s"} added ✅`, results });
+    const updated = Object.values(results).reduce((n, r) => n + (r.updated || 0), 0);
+    const message = `${added} record${added === 1 ? "" : "s"} added${updated ? `, ${updated} updated` : ""} ✅`;
+    res.json({ success: true, message, results });
   } catch (error) {
     next(error);
   }

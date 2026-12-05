@@ -57,8 +57,9 @@ await page.route("http://localhost:5000/**", async (route) => {
   if (m) return run(async () => ({ success: true, backup: await backup.exportBackup(m[1], byId(m[1]), url.searchParams.get("sections")) }));
   m = /^\/admin\/clients\/([a-f0-9]{24})\/backup\/import$/.exec(p);
   if (m) return run(async () => {
-    const { backup: file, sections } = req.postDataJSON();
-    const r = await backup.importBackup(m[1], byId(m[1]), file, sections);
+    const { backup: file, sections, update } = req.postDataJSON();
+    lastImport = { sections, update };
+    const r = await backup.importBackup(m[1], byId(m[1]), file, sections, { update: update === true });
     const added = Object.values(r).reduce((n, x) => n + x.added, 0);
     return { success: true, message: `${added} records added`, results: r };
   });
@@ -91,6 +92,7 @@ await page.evaluate(() => {
   localStorage.setItem("svr_token", "x");
   localStorage.setItem("svr_user", JSON.stringify({ userId: "root", name: "Platform Admin", role: "superadmin" }));
 });
+let lastImport = null;
 const openBackup = async (name) => {
   await page.goto(BASE + "/admin/clients");
   await page.getByText(name).first().waitFor({ timeout: 10000 });
@@ -103,6 +105,7 @@ const dialogText = async () => (await page.getByRole("dialog").innerText()).repl
 // ---- Export: counts per section, untick one, download ----
 await openBackup("Sri Murugan Engineering");
 await page.getByText("Bills and challans").waitFor({ timeout: 10000 });
+ok("admin: the export also offers the company's images", /Images \(logo, payment QR, signature, login background\) 0 records/.test(await dialogText()));
 ok("admin: backup dialog lists each section with its record count", /Bills and challans 2 records/.test(await dialogText()) && /Expenses 1 record/.test(await dialogText()), (await dialogText()).slice(0, 300));
 await page.getByLabel(/^Salary/).uncheck();
 const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 15000 }), page.getByRole("button", { name: "Download backup" }).click()]);
@@ -150,6 +153,25 @@ await page.getByText(/Bills and challans: 2 added/).waitFor({ timeout: 10000 });
 const moved = (await fakeDb.collection("engbills").find({ clientId: B }).toArray()).map((b) => [b.billNo, b.vehicleNo, b.importedBillNo ?? null]).sort((x, y) => x[0] - y[0]);
 ok("admin: staging bills moved into production get numbers after production's own", JSON.stringify(moved) === JSON.stringify([[1, "PROD1", null], [2, "TN52J2622", 1], [3, "TN01AB1234", 2]]), JSON.stringify(moved));
 ok("admin: … and the dialog says they were renumbered", /given new numbers after this company's last bill/.test(await dialogText()));
+ok("admin: 'Update records that changed in the file' is ticked by default and sent with the import", await page.locator("#bk-update").isChecked() && lastImport?.update === true, JSON.stringify(lastImport));
+await page.keyboard.press("Escape");
+
+// ---- The same staging company exports again after a bill changed there: production's copy is brought up to date ----
+const changed = JSON.parse(readFileSync(file, "utf8"));
+const target = changed.data.engbills.find((b) => b.vehicleNo === "TN52J2622");
+target.netTotal = 9999;
+target.paymentStatus = "Partial";
+const file2 = join(dir, "smew-backup-later.json");
+writeFileSync(file2, JSON.stringify(changed));
+await openBackup("Velu Engineering");
+await page.getByRole("radio", { name: "Import" }).click();
+await page.getByRole("dialog").locator('input[type="file"]').setInputFiles(file2);
+await page.getByText("smew-backup-later").first().waitFor({ timeout: 10000 });
+await page.getByRole("button", { name: "Import", exact: true }).click();
+await page.getByText(/updated from the file/).waitFor({ timeout: 10000 });
+const upd = await fakeDb.collection("engbills").findOne({ clientId: B, vehicleNo: "TN52J2622" });
+ok("admin: a re-import updates the bill that changed on staging, keeping production's number", /Bills and challans: 0 added, 1 updated from the file, 1 already here/.test(await dialogText()) && upd.netTotal === 9999 && upd.billNo === 2 && upd.importedBillNo === 1,
+  `${(await dialogText()).slice(-220)} | ${JSON.stringify([upd.netTotal, upd.billNo, upd.importedBillNo])}`);
 await page.keyboard.press("Escape");
 
 // ---- Another company type: warned, and bills are refused by the server ----
