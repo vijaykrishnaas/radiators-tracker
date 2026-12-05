@@ -32,6 +32,7 @@ page.on("pageerror", (e) => errors.push(e.message));
 const payments = [];
 const listParams = [];
 const cancels = [];
+const payouts = [];
 // Bonus page: Ramesh was paid ₹500 for one bill; the other bill is still pending.
 const bonusRow = {
   beneficiary: "Ramesh", operations: 2, totalBusiness: 4000, totalCollected: 4000, accruedBonus: 900, payableBonus: 400, paidBonus: 500, cancelledBonus: 0, status: "Pending",
@@ -52,6 +53,7 @@ await page.route("http://localhost:5000/**", async (route) => {
   if (p === "/radiators/r1/payment") { payments.push(req.postDataJSON()); return json({ success: true, message: "ok", radiator: bill }); }
   if (p === "/bonus/pending") return json({ success: true, rows: [bonusRow, cancelledRow] });
   if (p === "/bonus/cancel") { cancels.push(req.postDataJSON()); return json({ success: true, message: "Cancelled ✅" }); }
+  if (p === "/bonus/payout") { payouts.push(req.postDataJSON()); return json({ success: true, message: "1 bonus entry marked paid ✅", count: 1 }); }
   if (p === "/radiators") listParams.push(Object.fromEntries(new URL(req.url()).searchParams));
   if (p === "/radiators") return json({ success: true, currentPage: 1, totalPages: 1, totalRecords: 1, radiatorData: [bill] });
   return json({ success: true, data: [], mechdata: [], records: [] });
@@ -85,6 +87,17 @@ ok("radiator: payment without discount keeps existing ₹100 discount", p1?.disc
 const p2 = await recordPayment(50, null);
 ok("radiator: extra ₹50 discount is added to existing (150)", p2?.discount === 150, JSON.stringify(p2));
 
+// Writing off exactly what is left: the server's pending carries float noise (1234.56 − 1000.01 = 234.54999999999995),
+// which the dialog's overpayment check once took as "the discount is more than the pending".
+const kept = { ...bill };
+Object.assign(bill, { serviceInfo: [{ type: "Service", price: 1234.56 }], totalAmount: 1234.56, discount: 0, netAmount: 1234.56, receivedAmount: 1000.01, pendingAmount: 1234.56 - 1000.01 });
+await page.reload();
+await page.getByText("TN52R0001").first().waitFor({ timeout: 10000 });
+const p3 = await recordPayment(234.55, null);
+ok("radiator: a discount of exactly the pending amount is accepted", p3?.discount === 234.55 && payments.length === 3, JSON.stringify(p3));
+Object.assign(bill, kept);
+await page.reload();
+
 // Bills list: headers sort on the server, one search box.
 await page.goto(BASE + "/issueCounter/billing");
 await page.getByText("TN52R0001").first().waitFor({ timeout: 10000 });
@@ -97,11 +110,14 @@ await page.waitForTimeout(600);
 lp = listParams[listParams.length - 1];
 ok("radiator: search sends one term across all fields (not just the truck no)", lp.search === "velu" && !("truckNumber" in lp), JSON.stringify(lp));
 
-// Settings → Bonus: each role can be % of the service price (matrix) or a fixed ₹ per bill.
+// Settings → Bonus (rupees only): each role is a fixed ₹ per service line (grid) or a fixed ₹ per bill.
 await page.goto(BASE + "/settings");
 await page.getByRole("tab", { name: "Bonus" }).click();
 await page.waitForTimeout(300);
-ok("radiator: bonus defaults to the % matrix", (await page.locator('[id^="bonus-mechanic-"]').count()) > 0 && (await page.locator("#mechanic-bonus-amt").count()) === 0);
+const bonusTabText = await page.locator(".settings-panel, main").first().innerText();
+ok("radiator: bonus defaults to the ₹ per service grid, with no % anywhere", (await page.locator('[id^="bonus-mechanic-"]').count()) > 0 && (await page.locator("#mechanic-bonus-amt").count()) === 0
+  && /₹ per service/.test(bonusTabText) && !/%/.test(bonusTabText), bonusTabText.match(/.{0,40}%.{0,40}/)?.[0] || "");
+await page.locator("#bonus-labour-bs3-service").fill("40");
 await page.getByRole("radiogroup", { name: "Mechanic bonus type" }).getByRole("radio", { name: "₹ per bill" }).click();
 ok("radiator: '₹ per bill' swaps the mechanic matrix for one amount", (await page.locator('[id^="bonus-mechanic-"]').count()) === 0 && (await page.locator("#mechanic-bonus-amt").count()) === 1);
 await page.locator("#mechanic-bonus-amt").fill("300");
@@ -109,7 +125,8 @@ const putReq = page.waitForRequest((r) => r.method() === "PUT" && new URL(r.url(
 await page.locator(".page-header .btn-primary, .form-footer .btn-primary").filter({ hasText: /Save/ }).first().click();
 const put = await putReq;
 const rb = put ? put.postDataJSON()?.bonus : null;
-ok("radiator: saving sends mechanic mode 'amount' ₹300; labour stays on %", rb?.mechanic?.mode === "amount" && rb?.mechanic?.amount === 300 && rb?.labour?.mode !== "amount", JSON.stringify({ m: rb?.mechanic?.mode, a: rb?.mechanic?.amount, l: rb?.labour?.mode }));
+ok("radiator: saving sends mechanic ₹300 per bill and labour ₹40 per BS-3 service line", rb?.mechanic?.mode === "amount" && rb?.mechanic?.amount === 300 && rb?.labour?.mode !== "amount" && rb?.labour?.amountMatrix?.bs3?.service === 40,
+  JSON.stringify({ m: rb?.mechanic?.mode, a: rb?.mechanic?.amount, l: rb?.labour?.mode, lg: rb?.labour?.amountMatrix?.bs3 }));
 
 // Bonus page: cancel a paid bonus (whole person for the range, or one entry); cancelled rows read as Cancelled.
 await page.goto(BASE + "/bonus/mechanics");
@@ -134,10 +151,42 @@ await page.locator("#bonus-status").click({ force: true }).catch(() => {});
 ok("radiator: status filter offers Cancelled", (await page.locator(".rs__option").filter({ hasText: /^Cancelled$/ }).count()) === 1 || (await page.getByText("Cancelled", { exact: true }).count()) > 0);
 await page.keyboard.press("Escape");
 
+// Issue with ₹0 (or the box cleared) was sent with no amount, which the server reads as "pay the full ₹400 pending".
+await page.goto(BASE + "/bonus/mechanics");
+await page.getByText("Ramesh").first().waitFor({ timeout: 10000 });
+await page.getByRole("button", { name: "Issue" }).first().click();
+await page.locator("#issue-amount").fill("0");
+await page.getByRole("dialog").getByRole("button", { name: "Issue Bonus" }).click();
+await page.waitForTimeout(600);
+ok("radiator: issuing a ₹0 bonus is refused instead of paying the full amount", payouts.length === 0, JSON.stringify(payouts));
+await page.keyboard.press("Escape");
+
 // Engineering routes stay gated away from radiator tenants.
 await page.goto(BASE + "/engineering/dashboard");
 await page.waitForTimeout(1500);
 ok("radiator: engineering route redirects away", !page.url().includes("/engineering/"), page.url());
+
+// Phone expenses: a two-line description wraps beside its amount and ⋮ menu; the menu is never left on a line of its own
+// (it was, when the card title lost its minimum width).
+const { mockApi, loginAs } = await import("./fixtures.mjs");
+const phone = await browser.newPage({ viewport: { width: 390, height: 844 } });
+await mockApi(phone, "radiator");
+await loginAs(phone, BASE, "admin");
+await phone.goto(BASE + "/issueCounter/expenses");
+await phone.locator(".m-card").first().waitFor({ timeout: 10000 });
+const expenseCards = await phone.locator(".m-card").evaluateAll((cs) => cs.map((c) => {
+  const key = c.querySelector(".m-card-key").getBoundingClientRect();
+  const menu = c.querySelector(".m-card-top .m-card-tail")?.getBoundingClientRect();
+  return { title: c.querySelector(".m-card-key").textContent.trim(), beside: !!menu && menu.top < key.bottom && menu.bottom > key.top };
+}));
+ok("radiator: phone expense cards keep the ⋮ menu beside the title", expenseCards.length > 0 && expenseCards.every((c) => c.beside),
+  JSON.stringify(expenseCards.filter((c) => !c.beside)));
+// Phone bills: the transport (the customer, a sortable column) was missing from the cards.
+await phone.goto(BASE + "/issueCounter/billing");
+await phone.locator(".m-card").first().waitFor({ timeout: 10000 });
+const billCards = await phone.locator(".m-card").allInnerTexts();
+ok("radiator: phone bill cards show the transport name", billCards.length > 0 && /Velu Transport/.test(billCards.join(" ")), billCards[0]?.replace(/\s+/g, " "));
+await phone.close();
 
 ok("radiator: no page errors", errors.length === 0, errors.join(" | "));
 await browser.close();

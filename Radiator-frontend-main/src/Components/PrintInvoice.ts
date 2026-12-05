@@ -1,5 +1,6 @@
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
+import { fitDetail } from "../Utils/pdfDetails";
 import QRCode from "qrcode";
 import { fetchPdfImage } from "../Utils/pdfImage";
 import type { AppSettings } from "../Context/SettingsContext";
@@ -26,7 +27,7 @@ const particularText = (s: { type: string; comments?: string }) =>
  * Modern A5 invoice. All company identity, branding, and invoice options come
  * from settings — nothing company-specific is hardcoded here.
  */
-export const printInvoice = async (o: any, settings: AppSettings) => {
+export const printInvoice = async (o: any, settings: AppSettings, opts?: { output?: "blob" }): Promise<Blob | void> => {
     const accent = hexToRgb(settings.branding.primaryColor);
     const ink: RGB = [29, 29, 31];      // Apple-ish near-black
     const sub: RGB = [110, 110, 115];   // secondary grey
@@ -98,8 +99,11 @@ export const printInvoice = async (o: any, settings: AppSettings) => {
     doc.text("DETAILS", colR, y);
 
     doc.setFont("helvetica", "bold"); doc.setFontSize(9); setRGB(ink);
-    doc.text(String(o.transportName || "—").trim(), M, y + 5);
-    if (o.phoneNumber) { doc.setFont("helvetica", "normal"); doc.setFontSize(7.5); setRGB(sub); doc.text(String(o.phoneNumber), M, y + 9.5); }
+    // A long name wraps inside its column (it ran into the Details labels); the phone goes under its last line.
+    const toName = String(o.transportName || "—").trim();
+    doc.text(toName, M, y + 5, { maxWidth: colR - M - 6 });
+    let by = y + 5 + doc.getTextDimensions(toName, { maxWidth: colR - M - 6, fontSize: 9 }).h + 1;
+    if (o.phoneNumber) { doc.setFont("helvetica", "normal"); doc.setFontSize(7.5); setRGB(sub); doc.text(String(o.phoneNumber), M, by + 0.5); by += 4; }
 
     const details: [string, string][] = [[settings.labels.vehicleNo || "Vehicle", o.truckNumber || "—"]];
     if (o.mechanicName) details.push(["Mechanic", o.mechanicName]);
@@ -110,11 +114,14 @@ export const printInvoice = async (o: any, settings: AppSettings) => {
         // Trim both sides: labels/values come from Settings and bill data, where
         // stray leading/trailing spaces are invisible in the app (HTML collapses
         // them) but would shift text in the PDF.
-        doc.setFont("helvetica", "normal"); setRGB(sub); doc.text(String(k).trim(), colR, dy);
-        doc.setFont("helvetica", "normal"); setRGB(ink); doc.text(String(v).trim(), W - M, dy, { align: "right", maxWidth: 50 });
-        dy += 4.6;
+        // A long label or value wraps (see fitDetail), and the next row starts below its last line.
+        doc.setFont("helvetica", "normal");
+        const row = fitDetail(doc, String(k).trim(), String(v).trim(), W - M - colR, 50);
+        setRGB(sub); doc.text(row.labelLines, colR, dy);
+        setRGB(ink); doc.text(row.valueLines, W - M, dy, { align: "right" });
+        dy += 4.6 + (row.lines - 1) * 3.4;
     });
-    y = Math.max(y + 13, dy + 3);
+    y = Math.max(y + 13, dy + 3, by + 2);
 
     /* ---- Line items — clean hairline rows (no fills) ---- */
     autoTable(doc, {
@@ -227,6 +234,7 @@ export const printInvoice = async (o: any, settings: AppSettings) => {
     doc.text(footer, W / 2, H - 5, { align: "center" });
 
     const fileDate = `${billDateObj.getFullYear()}-${String(billDateObj.getMonth() + 1).padStart(2, "0")}-${String(billDateObj.getDate()).padStart(2, "0")}`;
+    if (opts?.output === "blob") return doc.output("blob");
     doc.save(`Invoice-${fileDate}-${o.truckNumber || ""}.pdf`);
 };
 
@@ -236,7 +244,7 @@ export const printInvoice = async (o: any, settings: AppSettings) => {
  * Qty(fixed "1")/Amount table. Kept as a separate function (not a branch
  * inside printInvoice) so the radiator invoice path is untouched.
  */
-export const printAutoInvoice = async (o: any, settings: AppSettings) => {
+export const printAutoInvoice = async (o: any, settings: AppSettings, opts?: { output?: "blob" }): Promise<Blob | void> => {
     const accent = hexToRgb(settings.branding.primaryColor);
     const ink: RGB = [29, 29, 31];
     const sub: RGB = [110, 110, 115];
@@ -303,19 +311,25 @@ export const printAutoInvoice = async (o: any, settings: AppSettings) => {
     doc.text("DETAILS", colR, y);
 
     doc.setFont("helvetica", "bold"); doc.setFontSize(9); setRGB(ink);
-    doc.text(String(o.customerName || "—").trim(), M, y + 5);
-    if (o.phoneNumber) { doc.setFont("helvetica", "normal"); doc.setFontSize(7.5); setRGB(sub); doc.text(String(o.phoneNumber), M, y + 9.5); }
+    // A long name wraps inside its column (it ran into the Details labels); the phone goes under its last line.
+    const toName = String(o.customerName || "—").trim();
+    doc.text(toName, M, y + 5, { maxWidth: colR - M - 6 });
+    let by = y + 5 + doc.getTextDimensions(toName, { maxWidth: colR - M - 6, fontSize: 9 }).h + 1;
+    if (o.phoneNumber) { doc.setFont("helvetica", "normal"); doc.setFontSize(7.5); setRGB(sub); doc.text(String(o.phoneNumber), M, by + 0.5); by += 4; }
 
     const details: [string, string][] = [[labels.vehicleNo || "Vehicle", String(o.vehicleNumber || "—").toUpperCase()]];
     if (o.mechanicName) details.push([labels.agent || "Mechanic", o.mechanicName]);
     doc.setFontSize(7.5);
     let dy = y + 5;
     details.forEach(([k, v]) => {
-        doc.setFont("helvetica", "normal"); setRGB(sub); doc.text(String(k).trim(), colR, dy);
-        doc.setFont("helvetica", "normal"); setRGB(ink); doc.text(String(v).trim(), W - M, dy, { align: "right", maxWidth: 50 });
-        dy += 4.6;
+        // A long label or value wraps (see fitDetail), and the next row starts below its last line.
+        doc.setFont("helvetica", "normal");
+        const row = fitDetail(doc, String(k).trim(), String(v).trim(), W - M - colR, 50);
+        setRGB(sub); doc.text(row.labelLines, colR, dy);
+        setRGB(ink); doc.text(row.valueLines, W - M, dy, { align: "right" });
+        dy += 4.6 + (row.lines - 1) * 3.4;
     });
-    y = Math.max(y + 13, dy + 3);
+    y = Math.max(y + 13, dy + 3, by + 2);
 
     autoTable(doc, {
         startY: y,
@@ -323,7 +337,7 @@ export const printAutoInvoice = async (o: any, settings: AppSettings) => {
         head: [["Particulars", "Qty", "Rate", "Amount"]],
         body: (o.items || []).map((i: any) => [
             i.particulars,
-            String(i.qty),
+            i.unit ? `${i.qty} ${i.unit}` : String(i.qty),
             rs(Number(i.rate || 0)),
             rs(Number(i.amount || 0)),
         ]),
@@ -418,6 +432,7 @@ export const printAutoInvoice = async (o: any, settings: AppSettings) => {
     doc.text(footer, W / 2, H - 5, { align: "center" });
 
     const fileDate = `${billDateObj.getFullYear()}-${String(billDateObj.getMonth() + 1).padStart(2, "0")}-${String(billDateObj.getDate()).padStart(2, "0")}`;
+    if (opts?.output === "blob") return doc.output("blob");
     doc.save(`Invoice-${fileDate}-${o.vehicleNumber || ""}.pdf`);
 };
 

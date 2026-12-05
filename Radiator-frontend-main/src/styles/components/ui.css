@@ -128,10 +128,14 @@ a { text-decoration: none; }
 .m-list { display: grid; gap: 12px; padding: 12px; }
 .m-card { position: relative; padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-xl); }
 .m-card-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.m-card-key { flex: 1 1 140px; min-width: 0; margin: 0; font-size: var(--text-md); line-height: var(--lh-md); font-weight: var(--weight-semibold); color: var(--text-strong); overflow-wrap: anywhere; }
+/* The title wraps beside the badges and menu down to 100px: enough for a vehicle number beside the widest badge
+   ("Not Received"; 140px pushed it onto a second line), while a medium title (an expense, a client name) still wraps
+   beside its amount, badge and menu instead of pushing them, or the menu alone, onto a line of their own. */
+.m-card-key { flex: 1 1 100px; min-width: 0; margin: 0; font-size: var(--text-md); line-height: var(--lh-md); font-weight: var(--weight-semibold); color: var(--text-strong); overflow-wrap: anywhere; }
 .m-card-key a { color: inherit; text-decoration: none; }
 .m-card-key a:hover { text-decoration: none; }
 .m-card-top .badge, .m-card-top .btn-icon, .m-card-top .m-card-right { position: relative; z-index: 2; }
+.m-card-tail { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
 .m-card-meta { margin: 2px 0 0; font-size: var(--text-xs); line-height: var(--lh-xs); color: var(--text-muted); overflow-wrap: anywhere; }
 .m-card-meta.is-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .m-card-amounts { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0 0; }
@@ -577,6 +581,17 @@ body.is-scroll-locked { overflow: hidden; }
   .form-footer-actions .btn { flex: 1 1 0; }
 }
 html:has(.form-footer) { scroll-padding-bottom: 120px; }
+
+/* WhatsApp tick beside Save (only rendered when the company has WhatsApp). */
+.wa-tick { display: flex; align-items: center; gap: 8px; margin: 0; cursor: pointer; min-width: 0; }
+.wa-tick .form-check-input { flex: none; }
+.wa-tick-text { display: flex; flex-direction: column; min-width: 0; font-size: var(--text-sm); line-height: var(--lh-xs); }
+.wa-tick-text small { font-size: var(--text-xs); color: var(--text-muted); }
+.form-footer-actions:has(.wa-tick) { align-items: center; flex-wrap: wrap; }
+@media (max-width: 767.98px) {
+  .form-footer-actions:has(.wa-tick) .wa-tick { flex: 1 1 100%; }
+}
+.wa-badge { display: inline-flex; margin-left: 6px; vertical-align: middle; }
 
 /* ---------- Bulk selection bar (bonus) ---------- */
 .bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 16px 24px 0; padding: 12px 16px; background: var(--brand-50); border-radius: var(--radius-lg); font-size: var(--text-sm); color: var(--text-strong); }

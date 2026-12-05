@@ -9,7 +9,7 @@ import moment from "moment";
 import { getSettings } from "./settings.dao.js";
 import { toClientId } from "../utils/tenant.js";
 import { escapeRegex, toMoney, toValidDate } from "../utils/sanitize.js";
-import { parseSort, findSortedPage, SORT_COLLATION } from "../utils/listSort.js";
+import { parseSort, findSortedPage, SORT_COLLATION, countMatching } from "../utils/listSort.js";
 import { removeBonusesForRecord } from "./bonus.dao.js";
 import { syncEngBonusesForRecord } from "./engbonus.dao.js";
 
@@ -66,7 +66,9 @@ function computeTotals(services, discountIn, receivedIn) {
   costTotal = round2(costTotal);
   const discount = Math.min(Math.max(Number(discountIn) || 0, 0), total);
   const netTotal = round2(total - discount);
-  const amountReceived = Math.min(Math.max(Number(receivedIn) || 0, 0), netTotal);
+  // Kept to the paisa: ₹5,000.19 + ₹5,000.18 is 10000.369999999999 in floating point, which left a fully paid
+  // ₹10,000.37 bill "Partial" with ₹0 balance.
+  const amountReceived = round2(Math.min(Math.max(Number(receivedIn) || 0, 0), netTotal));
   return {
     typeTotals,
     total,
@@ -272,7 +274,9 @@ export async function recordEngPayment(clientId, id, { amount = 0, discount = nu
   const set = { ...totals, payments, updatedAt: new Date() };
   await db.collection(COLLECTION).updateOne({ _id: existing._id, clientId: cid }, { $set: set });
   await syncBonus(clientId, { ...existing, ...set });
-  return { ...existing, ...set };
+  const saved = { ...existing, ...set };
+  Object.defineProperty(saved, "lastPayment", { value: { amount: applied, mode: paymentMode }, enumerable: false });
+  return saved;
 }
 
 export async function getEngBillById(clientId, id) {
@@ -283,10 +287,10 @@ export async function getEngBillById(clientId, id) {
 // Sortable list columns (all stored on the bill).
 const ENG_SORT = {
   date: "billDate", bill: "billNo", truck: "vehicleNo", mech: "mechanic",
-  total: "netTotal", rec: "amountReceived", bal: "balance", status: "paymentStatus",
+  total: "netTotal", disc: "discount", rec: "amountReceived", bal: "balance", status: "paymentStatus",
 };
 
-function buildQuery(clientId, { vehicleNo = "", mechanic = "", fromDate = "", toDate = "", status = "", serviceType = "", bsModel = "", search = "" } = {}) {
+function buildQuery(clientId, { vehicleNo = "", mechanic = "", fromDate = "", toDate = "", status = "", serviceType = "", bsModel = "", search = "", waFailed = false } = {}) {
   const query = { clientId: toClientId(clientId) };
   // One search box over every text field on the bill (and the bill number when the text is a number).
   const text = String(search || "").trim();
@@ -297,7 +301,8 @@ function buildQuery(clientId, { vehicleNo = "", mechanic = "", fromDate = "", to
       { "services.typeLabel": rx }, { "services.type": rx }, { "services.bsModel": rx },
       { "services.items.label": rx }, { "services.items.comment": rx },
     ];
-    if (/^\d+$/.test(text)) query.$or.push({ billNo: Number(text) });
+    // A bill moved in from another company (Backup & Restore) is also found by the number it had there.
+    if (/^\d+$/.test(text)) query.$or.push({ billNo: Number(text) }, { importedBillNo: Number(text) });
   }
   if (vehicleNo) query.vehicleNo = { $regex: escapeRegex(String(vehicleNo).toUpperCase()), $options: "i" };
   if (mechanic) query.mechanic = String(mechanic);
@@ -309,6 +314,8 @@ function buildQuery(clientId, { vehicleNo = "", mechanic = "", fromDate = "", to
   if (status) query.paymentStatus = String(status);
   if (serviceType) query["services.type"] = String(serviceType);
   if (bsModel) query["services.bsModel"] = String(bsModel);
+  // Bills whose last WhatsApp send failed.
+  if (waFailed) query["whatsapp.status"] = "failed";
   return query;
 }
 
@@ -317,7 +324,7 @@ export async function listEngBills(clientId, filters = {}, page = 1, limit = 10,
   const query = buildQuery(clientId, filters);
   const order = parseSort(sortQuery, ENG_SORT, { billDate: -1, billNo: -1 });
   const [total, bills] = await Promise.all([
-    db.collection(COLLECTION).countDocuments(query),
+    countMatching(db.collection(COLLECTION), query),
     findSortedPage(db.collection(COLLECTION), query, order, (page - 1) * limit, limit),
   ]);
   return { total, page, totalPages: Math.ceil(total / limit) || 1, bills };

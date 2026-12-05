@@ -2,6 +2,8 @@
 // exported functions (createEngBill, updateEngBill, recordEngPayment, ...)
 // against fake collections, without a live MongoDB connection.
 import { ObjectId } from "mongodb";
+import { Aggregator } from "mingo";
+import "mingo/init/system";
 
 // Values at a dotted path, descending into arrays the way MongoDB does ("services.type" over services[]).
 function valuesAt(doc, path) {
@@ -14,6 +16,12 @@ function valuesAt(doc, path) {
 
 function matches(doc, query) {
   return Object.entries(query).every(([key, val]) => {
+    if (key === "$or") return val.some((q) => matches(doc, q));
+    // Like MongoDB, a regex matches when any value at the path (array items included) matches.
+    if (val && typeof val === "object" && "$regex" in val) {
+      const rx = val.$regex instanceof RegExp ? val.$regex : new RegExp(val.$regex, val.$options || "");
+      return valuesAt(doc, key).some((v) => typeof v === "string" && rx.test(v));
+    }
     if (key.includes(".") && !(val && typeof val === "object" && !(val instanceof ObjectId))) {
       return valuesAt(doc, key).some((v) => String(v) === String(val));
     }
@@ -26,6 +34,8 @@ function matches(doc, query) {
         return val.$in.some((v) => String(v) === String(docVal));
       }
       if ("$gte" in val || "$lte" in val) {
+        // Like MongoDB, a missing / null value never falls inside a date range (new Date(null) would be 1970).
+        if (docVal === null || docVal === undefined) return false;
         const t = new Date(docVal).getTime();
         return (!("$gte" in val) || t >= new Date(val.$gte).getTime()) && (!("$lte" in val) || t <= new Date(val.$lte).getTime());
       }
@@ -39,6 +49,7 @@ function matches(doc, query) {
     if (val instanceof ObjectId || docVal instanceof ObjectId) {
       return String(docVal) === String(val);
     }
+    if (val === null) return docVal === null || docVal === undefined; // like MongoDB: null also matches a missing field
     return docVal === val;
   });
 }
@@ -217,8 +228,11 @@ class FakeCollection {
     return { modifiedCount };
   }
 
-  aggregate() {
-    throw new Error("aggregate() not implemented in fakeDb");
+  // Real aggregation semantics from mingo (an in-memory implementation of MongoDB's pipeline), so DAO pipelines such as
+  // the dashboard analytics run unchanged in tests. Documents are shallow-copied so stages never mutate stored ones.
+  aggregate(pipeline) {
+    const docs = this.docs.map((d) => ({ ...d }));
+    return { toArray: async () => new Aggregator(pipeline).run(docs) };
   }
 }
 

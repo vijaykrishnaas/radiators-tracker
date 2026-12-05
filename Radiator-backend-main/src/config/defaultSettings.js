@@ -75,27 +75,31 @@ export const defaultSettings = {
   // Either role can instead be a fixed ₹ per bill: mode "amount" + amount (labour's amount is split among the workers).
   bonus: {
     mechanic: {
-      mode: "percent",
+      // Rupees only: "line" = a fixed ₹ per service line from amountMatrix (defaultAmount for anything not in the
+      // grid), "amount" = a fixed ₹ per bill.
+      mode: "line",
       amount: 0,
-      matrix: {
+      amountMatrix: {
         bs2: { service: 0, new: 0, tank: 0, cover: 0 },
         bs3: { service: 0, new: 0, tank: 0, cover: 0 },
         bs4: { service: 0, new: 0, tank: 0, cover: 0 },
         bs6: { service: 0, new: 0, tank: 0, cover: 0 },
       },
-      defaultPercent: 0,
+      defaultAmount: 0,
       yearStartMonth: 4,
     },
     labour: {
-      mode: "percent",
+      // Rupees only: "line" = a fixed ₹ per service line from amountMatrix (defaultAmount for anything not in the
+      // grid), "amount" = a fixed ₹ per bill.
+      mode: "line",
       amount: 0,
-      matrix: {
+      amountMatrix: {
         bs2: { service: 0, new: 0, tank: 0, cover: 0 },
         bs3: { service: 0, new: 0, tank: 0, cover: 0 },
         bs4: { service: 0, new: 0, tank: 0, cover: 0 },
         bs6: { service: 0, new: 0, tank: 0, cover: 0 },
       },
-      defaultPercent: 0,
+      defaultAmount: 0,
     },
   },
 
@@ -106,8 +110,8 @@ export const defaultSettings = {
     // Parts catalog: picking a part in the bill form auto-fills unit + rate.
     // [{ label: "Engine Oil 15W40", value: "engine-oil-15w40", unit: "L", rate: 450 }]
     parts: [],
-    // Flat percentage of each bill's net (post-discount) total.
-    bonus: { mechanicPercent: 0, labourPercent: 0, yearStartMonth: 4 },
+    // A fixed ₹ per bill for each role (rupees only).
+    bonus: { mechanicAmount: 0, labourAmount: 0, yearStartMonth: 4 },
     labels: {
       vehicleNo: "Vehicle Number",
       customer: "Customer Name",
@@ -193,11 +197,50 @@ export const defaultSettings = {
     // Month (1-12) the financial year starts in. Drives the dashboard "This FY" range and its default start date.
     // Existing tenants without it fall back to 4 (April) in the frontend.
     fyStartMonth: 4,
-    // Mechanic bonus: flat % of each bill's net total, paid in proportion to the amount collected (engbonus.dao.js).
-    bonus: { mechanicMode: "percent", mechanicPercent: 0, mechanicAmount: 0 },
+    // Mechanic bonus: a fixed ₹ per bill, paid in proportion to the amount collected (engbonus.dao.js).
+    bonus: { mechanicAmount: 0 },
     invoice: {
       billTitle: "CASH / CREDIT BILL",
       footerNote: "Thank you for your business",
+      showQr: false,
+      showSignature: false,
+      gstNo: "", // printed under the company address
+      ownerName: "", // printed as "Prop: <name>" under the company name when showOwner is on
+      showOwner: false,
+      titleSize: "medium", // company-name size on the bill: small | medium | large
+    },
+  },
+
+  // Tyre-dealer vertical (delivery challans). Only read when businessType is "tyre".
+  // Catalog is brand → model/size, each model with a default rate the challan form fills in (still editable per
+  // line). No BS-model matrix. Inventory counts stock per brand+model ("<brand>:<model>").
+  tyre: {
+    // [{ label: "MRF", value: "mrf", models: [{ label: "10.00-20 Steel Muscle", value: "10-00-20-steel-muscle", rate: 24250 }] }]
+    brands: [],
+    defaultTubeType: "tube",
+    // First D.C. number for a tenant continuing from a paper challan book.
+    billStartNumber: 1,
+    // Flat % (or fixed ₹ per challan when mode is "amount") of the TYRE amount — installment interest is excluded —
+    // payable in proportion to the amount collected. Labour's share is split equally among the challan's workers.
+    bonus: {
+      mechanicMode: "percent",
+      mechanicPercent: 0,
+      mechanicAmount: 0,
+      labourMode: "percent",
+      labourPercent: 0,
+      labourAmount: 0,
+      yearStartMonth: 4,
+    },
+    labels: {
+      vehicleNo: "Vehicle Number",
+      customer: "Customer Name",
+      agent: "Mechanic",
+      worker: "Labour",
+    },
+    invoice: {
+      billTitle: "DELIVERY CHALLAN",
+      subtitle: "Goods delivered. Not a tax invoice (no GST).",
+      footerNote: "Goods received in good condition",
       showQr: false,
       showSignature: false,
     },
@@ -216,5 +259,16 @@ export const defaultSettings = {
     footerNote: "Thank you for your business",
     showQr: false,
     showSignature: false,
+  },
+
+  // WhatsApp (tenant switches only; the account and its secrets live in whatsapp_accounts, super-admin owned).
+  // Only used once the super admin has enabled WhatsApp for the company.
+  whatsapp: {
+    billDefaultTick: false,
+    receipt: false,
+    receiptPdf: false,
+    ownerSummary: false,
+    ownerPhone: "",
+    summaryTime: "20:00",
   },
 };

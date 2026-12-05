@@ -8,6 +8,7 @@ import { getData, postData } from "../../Services/ApiServices";
 import { useAlertMsg } from "../../Services/AllServices";
 import { useSettings } from "../../Context/SettingsContext";
 import { money, today, monthStart } from "../../Utils/format";
+import { workerBonusTitle, workerLabel as workerLabelOf } from "../../layout/navConfig";
 import type { ReviewData } from "../../Types/bonus";
 import { PageHeader, KpiCard, KpiGrid, EmptyState, Field, ProgressBar, BtnSpinner, CardHead } from "../../Components/ui/Basics";
 import { FilterBar } from "../../Components/ui/Filters";
@@ -29,6 +30,8 @@ const balanceOf = (b: Bill) => Math.max(b.totalAmount - b.receivedAmount, 0);
 
 const LabourReview = () => {
     const { settings } = useSettings();
+    // Tyre review data: the "service" mix is full payment vs installments, the "product" breakdown is tyre brands.
+    const isTyre = settings.businessType === "tyre";
     const { callAlertMsg } = useAlertMsg();
     const phone = usePhone();
 
@@ -43,7 +46,7 @@ const LabourReview = () => {
     const [notes, setNotes] = useState("");
 
     const personOptions = settings.labour.map((l) => ({ value: l, label: l }));
-    const workerLabel = settings.labels.worker;
+    const workerLabel = workerLabelOf(settings);
 
     useEffect(() => {
         if (!selectedWorker) return;
@@ -148,7 +151,7 @@ const LabourReview = () => {
         <>
             <PageHeader
                 title={`${workerLabel} performance review`}
-                back={{ to: "/bonus/labour", label: `${settings.labels.worker.replace(/\s*Name$/i, "")} Bonus` }}
+                back={{ to: "/bonus/labour", label: workerBonusTitle(settings) }}
                 actions={data ? [
                     { label: "Excel", icon: "exporticon", tone: "success", onClick: exportExcel, collapse: true },
                     { label: "PDF", icon: "entrolment_download", tone: "danger", onClick: exportPDF, collapse: true },
@@ -185,12 +188,12 @@ const LabourReview = () => {
 
                         <div className="row g-3 g-md-4">
                             <div className="col-12 col-lg-6">
-                                <ChartCard title="Service type mix" subtitle="Share of jobs, with revenue" loading={first} isEmpty={!data?.byServiceType.length}>
+                                <ChartCard title={isTyre ? "Full vs installments" : "Service type mix"} subtitle={isTyre ? "Share of challans, with sales" : "Share of jobs, with revenue"} loading={first} isEmpty={!data?.byServiceType.length}>
                                     <DonutWithLegend data={data?.byServiceType || []} nameKey="type" valueKey="count" amountKey="revenue" centerLabel="Revenue" />
                                 </ChartCard>
                             </div>
                             <div className="col-12 col-lg-6">
-                                <ChartCard title="Revenue by product model" loading={first} isEmpty={!data?.byProductType.length}>
+                                <ChartCard title={isTyre ? "Sales by brand" : "Revenue by product model"} loading={first} isEmpty={!data?.byProductType.length}>
                                     <HBarChart data={data?.byProductType || []} dataKey="revenue" nameKey="product" name="Revenue" />
                                 </ChartCard>
                             </div>

@@ -10,7 +10,7 @@ import { getSettings } from "./settings.dao.js";
 import { pendingNetOfDiscount } from "../utils/analytics.js";
 import { toClientId } from "../utils/tenant.js";
 import { escapeRegex, toMoney, toValidDate } from "../utils/sanitize.js";
-import { parseSort, findSortedPage, SORT_COLLATION } from "../utils/listSort.js";
+import { parseSort, findSortedPage, SORT_COLLATION, countMatching } from "../utils/listSort.js";
 
 export const STATUS = {
   NOT_RECEIVED: "Not Received",
@@ -103,6 +103,7 @@ function buildRecordFields(data) {
         particulars: i.particulars || "",
         partRef: i.partRef || null,
         qty,
+        unit: String(i.unit ?? "").trim().slice(0, 20),
         rate,
         amount,
         ...(i.memo != null ? { memo: toMemoIndex(i.memo) } : {}),
@@ -184,7 +185,9 @@ export async function recordPayment(clientId, id, amount, discount = null) {
     : Math.max(Number(existing.discount || 0), 0);
   const netTotal = Math.max(grossTotal - appliedDiscount, 0);
   const current = Math.min(normalizeReceivedAmount(existing), netTotal);
-  const receivedAmount = Math.min(current + Number(amount || 0), netTotal);
+  // Kept to the paisa: ₹5,000.19 + ₹5,000.18 is 10000.369999999999 in floating point, which left a fully paid
+  // ₹10,000.37 bill "Partial" with ₹0 pending.
+  const receivedAmount = round2(Math.min(current + Number(amount || 0), netTotal));
   const status = deriveStatus(receivedAmount, netTotal);
 
   await collection.updateOne(
@@ -193,8 +196,16 @@ export async function recordPayment(clientId, id, amount, discount = null) {
   );
 
   await syncAutoBonusesForRecord(clientId, { ...existing, receivedAmount, status, discount: appliedDiscount });
-  return enrich({ ...existing, receivedAmount, status, discount: appliedDiscount });
+  return withLastPayment(enrich({ ...existing, receivedAmount, status, discount: appliedDiscount }), round2(receivedAmount - current), "");
 }
+
+// What the last payment actually applied (after capping), for the WhatsApp receipt. Not enumerable, so it never
+// reaches API responses or stored documents.
+function withLastPayment(doc, amount, mode) {
+  Object.defineProperty(doc, "lastPayment", { value: { amount, mode }, enumerable: false });
+  return doc;
+}
+
 
 // Sortable list columns: stored fields, plus the bill total / pending worked out from the items.
 const AUTO_TOTAL = { $sum: "$items.amount" };
@@ -221,11 +232,12 @@ function searchClause(search) {
     { vehicleNumber: rx }, { customerName: rx }, { phoneNumber: rx }, { mechanicName: rx },
     { labourName: rx }, { "items.particulars": rx }, { notes: rx },
   ];
-  if (/^\d+$/.test(text)) or.push({ billNo: Number(text) });
+  // A bill moved in from another company (Backup & Restore) is also found by the number it had there.
+  if (/^\d+$/.test(text)) or.push({ billNo: Number(text) }, { importedBillNo: Number(text) });
   return { $or: or };
 }
 
-function buildAutoBillQuery(clientId, { vehicleNumber = "", customerName = "", mechName = "", fromDate = "", toDate = "", status = "", partRef = "", search = "" } = {}) {
+function buildAutoBillQuery(clientId, { vehicleNumber = "", customerName = "", mechName = "", fromDate = "", toDate = "", status = "", partRef = "", search = "", waFailed = false } = {}) {
   const query = { clientId: toClientId(clientId) };
   const s = searchClause(search);
   if (s) Object.assign(query, s);
@@ -239,6 +251,8 @@ function buildAutoBillQuery(clientId, { vehicleNumber = "", customerName = "", m
   }
   if (status) query.status = status;
   if (partRef) query["items.partRef"] = partRef;
+  // Bills whose last WhatsApp send failed.
+  if (waFailed) query["whatsapp.status"] = "failed";
   return query;
 }
 
@@ -253,14 +267,15 @@ export async function getAllAutoBills(
   status = "",
   customerName = "",
   partRef = "",
-  { search = "", sortQuery = {} } = {}
+  { search = "", sortQuery = {}, waFailed = false } = {}
 ) {
   const db = await connectDB();
   const collection = db.collection("autobills");
   const skip = (page - 1) * limit;
-  const query = buildAutoBillQuery(clientId, { vehicleNumber, customerName, mechName, fromDate, toDate, status, partRef, search });
-  const total = await collection.countDocuments(query);
-  const bills = await findSortedPage(collection, query, parseSort(sortQuery, AUTO_SORT, { createdAt: -1 }), skip, limit);
+  const query = buildAutoBillQuery(clientId, { vehicleNumber, customerName, mechName, fromDate, toDate, status, partRef, search, waFailed });
+  const total = await countMatching(collection, query);
+  // Latest bill date first (a back-dated bill sits under its own date, not on top); same-day bills newest entered first.
+  const bills = await findSortedPage(collection, query, parseSort(sortQuery, AUTO_SORT, { billDate: -1, createdAt: -1 }), skip, limit);
   return {
     total,
     page,
@@ -269,11 +284,11 @@ export async function getAllAutoBills(
   };
 }
 
-export async function getAllAutoBillsForExport(clientId, { vehicleNumber = "", customerName = "", mechName = "", fromDate = "", toDate = "", status = "", partRef = "", search = "" } = {}, sortQuery = {}) {
+export async function getAllAutoBillsForExport(clientId, { vehicleNumber = "", customerName = "", mechName = "", fromDate = "", toDate = "", status = "", partRef = "", search = "", waFailed = false } = {}, sortQuery = {}) {
   const db = await connectDB();
-  const query = buildAutoBillQuery(clientId, { vehicleNumber, customerName, mechName, fromDate, toDate, status, partRef, search });
+  const query = buildAutoBillQuery(clientId, { vehicleNumber, customerName, mechName, fromDate, toDate, status, partRef, search, waFailed });
   // The export follows the order chosen on screen (newest first by default).
-  const order = parseSort(sortQuery, AUTO_SORT, { billDate: -1 });
+  const order = parseSort(sortQuery, AUTO_SORT, { billDate: -1, createdAt: -1 });
   const bills = order.computed
     ? await findSortedPage(db.collection("autobills"), query, order, 0, 1_000_000)
     : await db.collection("autobills").find(query, { collation: SORT_COLLATION }).sort(order.sort).toArray();

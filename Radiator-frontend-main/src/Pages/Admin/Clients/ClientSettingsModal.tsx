@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import Modal from "../../../Components/ui/Modal";
 import { Badge, SkeletonRows } from "../../../Components/ui/Basics";
-import { getClientSettings, type ClientMeta } from "../../../Services/AdminApi";
+import { getClientSettings, getClientWhatsApp, type ClientMeta, type WhatsAppAccount } from "../../../Services/AdminApi";
 
 type Props = { clientId: string; clientName: string; onClose: () => void };
 
@@ -80,6 +80,7 @@ const ClientSettingsModal: React.FC<Props> = ({ clientId, clientName, onClose })
     const [error, setError] = useState("");
     const [meta, setMeta] = useState<ClientMeta | null>(null);
     const [s, setS] = useState<any>(null);
+    const [wa, setWa] = useState<WhatsAppAccount | null>(null);
 
     useEffect(() => {
         let active = true;
@@ -88,6 +89,12 @@ const ClientSettingsModal: React.FC<Props> = ({ clientId, clientName, onClose })
             .then((res) => { if (active) { setMeta(res.client); setS(res.settings || {}); } })
             .catch((e) => { if (active) setError(e?.message || "Failed to load settings"); })
             .finally(() => { if (active) setLoading(false); });
+        return () => { active = false; };
+    }, [clientId]);
+
+    useEffect(() => {
+        let active = true;
+        getClientWhatsApp(clientId).then((r) => { if (active) setWa(r.account); }).catch(() => {});
         return () => { active = false; };
     }, [clientId]);
 
@@ -183,24 +190,32 @@ const ClientSettingsModal: React.FC<Props> = ({ clientId, clientName, onClose })
                                     </dl>
                                 </Section>
 
+                                <Section title="WhatsApp">
+                                    <dl className="kv-list">
+                                        <KV label="Enabled" value={wa?.enabled ? "Yes" : "No"} />
+                                        <KV label="Number" value={wa?.displayPhone} />
+                                        <KV label="Verified name" value={wa?.verifiedName} />
+                                    </dl>
+                                </Section>
+
                                 <Section title="Login Highlights">
                                     <Chips items={s?.loginHighlights} />
                                 </Section>
 
                                 <Section title="Bonus Configuration">
                                     <dl className="kv-list mb-3">
-                                        <KV label="Mechanic — Bonus type" value={bonus?.mechanic?.mode === "amount" ? `₹${bonus?.mechanic?.amount ?? 0} per bill` : "% of service price"} />
-                                        <KV label="Labour — Bonus type" value={bonus?.labour?.mode === "amount" ? `₹${bonus?.labour?.amount ?? 0} per bill (shared)` : "% of service price"} />
-                                        <KV label="Mechanic — Default %" value={bonus?.mechanic?.defaultPercent} />
+                                        <KV label="Mechanic — Bonus type" value={bonus?.mechanic?.mode === "amount" ? `₹${bonus?.mechanic?.amount ?? 0} per bill` : "₹ per service"} />
+                                        <KV label="Labour — Bonus type" value={bonus?.labour?.mode === "amount" ? `₹${bonus?.labour?.amount ?? 0} per bill (shared)` : "₹ per service"} />
+                                        <KV label="Mechanic — Default ₹ per service" value={bonus?.mechanic?.defaultAmount ?? 0} />
                                         <KV label="Mechanic — Year Starts (month)" value={bonus?.mechanic?.yearStartMonth} />
-                                        <KV label="Labour — Default %" value={bonus?.labour?.defaultPercent} />
+                                        <KV label="Labour — Default ₹ per service" value={bonus?.labour?.defaultAmount ?? 0} />
                                     </dl>
-                                    <p className="t-xs t-muted mb-1">Mechanic Bonus % Matrix</p>
+                                    <p className="t-xs t-muted mb-1">Mechanic Bonus ₹ per Service</p>
                                     <div className="mb-3">
-                                        <MatrixTable products={catalog.productTypes} services={priceableServices} matrix={bonus?.mechanic?.matrix} />
+                                        <MatrixTable products={catalog.productTypes} services={priceableServices} matrix={bonus?.mechanic?.amountMatrix} money />
                                     </div>
-                                    <p className="t-xs t-muted mb-1">Labour Bonus % Matrix</p>
-                                    <MatrixTable products={catalog.productTypes} services={priceableServices} matrix={bonus?.labour?.matrix} />
+                                    <p className="t-xs t-muted mb-1">Labour Bonus ₹ per Service</p>
+                                    <MatrixTable products={catalog.productTypes} services={priceableServices} matrix={bonus?.labour?.amountMatrix} money />
                                 </Section>
                             </>
                         )}

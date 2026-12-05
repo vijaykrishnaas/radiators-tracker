@@ -12,12 +12,16 @@ import { useAlertMsg } from "../../../../Services/AllServices";
 import { useSettings } from "../../../../Context/SettingsContext";
 import { PageHeader, Field, FormFooter, SkeletonRows } from "../../../../Components/ui/Basics";
 import { money } from "../../../../Utils/format";
+import { WaStatusLine, WaTick } from "../../../../Components/WhatsAppStatus";
+import { useWaTick, useWhatsAppSend } from "../../../../Utils/whatsapp";
+import type { WaSummary } from "../../../../Services/WhatsAppApi";
 import { ConfirmDialog } from "../../../../Components/ui/Modal";
 
 type ItemRow = {
     particulars: string;
     partRef: string | null;
     qty: number | string;
+    unit: string;
     rate: number | string;
     amount: number | string;
     amountTouched: boolean; // once the user hand-edits amount, qty/rate changes stop overwriting it
@@ -38,7 +42,7 @@ type FormValues = {
     };
 };
 
-const emptyItem: ItemRow = { particulars: "", partRef: null, qty: "", rate: "", amount: "", amountTouched: false, memo: 0 };
+const emptyItem: ItemRow = { particulars: "", partRef: null, qty: "", unit: "", rate: "", amount: "", amountTouched: false, memo: 0 };
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 // The server stores memo indexes 0–49 (shown as Memo 1–50).
@@ -64,6 +68,7 @@ const CreateAutoBill = () => {
     const [savedQty, setSavedQty] = useState<Record<string, number>>({});
 
     const parts = settings.automobile.parts || [];
+    const units = (settings.automobile.units || []).filter(Boolean);
     const labels = settings.automobile.labels;
     const labourOptions = (settings.labour || []).map((name) => ({ label: name, value: name.toLowerCase() }));
 
@@ -96,6 +101,10 @@ const CreateAutoBill = () => {
 
     const { fields, append, remove, replace } = useFieldArray({ control, name: "autoBill.items" });
     const items = watch("autoBill.items") || [];
+    const [savedWa, setSavedWa] = useState<WaSummary | undefined>();
+    const [savedBill, setSavedBill] = useState<any>(null);
+    const wa = useWaTick({ isEdit, phone: watch("autoBill.phoneNumber") || "", saved: savedWa });
+    const { enabled: waEnabled, sendBill: waSendBill } = useWhatsAppSend();
 
     useEffect(() => {
         if (isView) return;
@@ -117,10 +126,13 @@ const CreateAutoBill = () => {
         setLoadingRecord(true);
         try {
             const data = await getData(`autobills/${id}`);
+            setSavedWa(data.whatsapp);
+            setSavedBill(data);
             const loadedItems: ItemRow[] = (data.items || []).map((i: any) => ({
                 particulars: i.particulars || "",
                 partRef: i.partRef || null,
                 qty: i.qty ?? "",
+                unit: i.unit || "",
                 rate: i.rate ?? "",
                 amount: i.amount ?? "",
                 // A stored amount that differs from qty × rate was typed by hand: keep it. Otherwise let qty/rate edits recompute it.
@@ -166,6 +178,7 @@ const CreateAutoBill = () => {
         const part = parts.find((p) => p.label.toLowerCase() === text.trim().toLowerCase());
         setValue(`autoBill.items.${index}.partRef`, part ? part.value : null);
         if (!part) return;
+        if (part.unit) setValue(`autoBill.items.${index}.unit`, part.unit);
         fill(`autoBill.items.${index}.rate`, part.rate ?? "");
         setValue(`autoBill.items.${index}.amountTouched`, false);
         const qty = items[index]?.qty || 1;
@@ -255,6 +268,7 @@ const CreateAutoBill = () => {
                     particulars: i.particulars,
                     partRef: i.partRef,
                     qty: Number(i.qty || 0),
+                    unit: i.unit || "",
                     rate: Number(i.rate || 0),
                     amount: Number(i.amount || 0),
                 })),
@@ -265,6 +279,7 @@ const CreateAutoBill = () => {
                 : await postData("autobills/add", payload);
 
             callAlertMsg(res.message || (isEdit ? "Updated successfully" : "Saved successfully"), "success");
+            wa.afterSave("automobile", isEdit ? id : res.id);
             navigate("/automobile/billing");
         } catch (err: any) {
             callAlertMsg(err?.message || "Error saving data. Please try again.", "error");
@@ -285,6 +300,9 @@ const CreateAutoBill = () => {
     return (
         <>
             <PageHeader title={pageTitle} back={{ onClick: () => navigate(-1), label: "Bills" }} />
+            {isView && waEnabled && savedWa && (
+                <WaStatusLine wa={savedWa} onResend={async () => { if (savedBill && await waSendBill("automobile", savedBill)) await loadRecord(); }} />
+            )}
             <motion.form
                 key={pageTitle}
                 onSubmit={handleSubmit(onSubmit)}
@@ -405,7 +423,7 @@ const CreateAutoBill = () => {
 
                                         {rows.length > 0 && (
                                             <div className="memo-cols" aria-hidden="true">
-                                                <span>S.No</span><span>Particulars</span><span className="num">Qty</span><span className="num">Rate</span><span className="num">Amount</span><span />
+                                                <span>S.No</span><span>Particulars</span><span className="num">Qty</span><span>Unit</span><span className="num">Rate</span><span className="num">Amount</span><span />
                                             </div>
                                         )}
                                         {rows.length > 0 ? (
@@ -458,6 +476,21 @@ const CreateAutoBill = () => {
                                                                             aria-invalid={!!G?.qty || undefined}
                                                                             onChange={(e) => { field.onChange(e); onQtyChange(index, e.target.value); }}
                                                                         />
+                                                                    )}
+                                                                />
+                                                            </div>
+                                                            <div className="memo-unit">
+                                                                <span className="memo-mlabel" aria-hidden="true">Unit</span>
+                                                                <Controller
+                                                                    name={`autoBill.items.${index}.unit`}
+                                                                    control={control}
+                                                                    render={({ field }) => (
+                                                                        <select {...field} value={field.value || ""} id={`unit-${index}`} className="form-select"
+                                                                            aria-label={`Unit for ${name}`} disabled={isView}>
+                                                                            <option value="">—</option>
+                                                                            {/* A unit no longer in Settings (renamed or removed) still shows on an older bill. */}
+                                                                            {[...units, ...(field.value && !units.includes(field.value) ? [field.value] : [])].map((u) => <option key={u} value={u}>{u}</option>)}
+                                                                        </select>
                                                                     )}
                                                                 />
                                                             </div>
@@ -563,6 +596,7 @@ const CreateAutoBill = () => {
                 </section>
 
                 <FormFooter totalLabel="Bill total" total={money(total)} totalNote={breakdown}>
+                    {!isView && wa.enabled && <WaTick checked={wa.checked} onChange={wa.setChecked} phoneOk={wa.phoneOk} sentAt={wa.sentAt} />}
                     <button type="button" className="btn btn-secondary" onClick={() => navigate(-1)}>
                         {isView ? "Back" : "Cancel"}
                     </button>

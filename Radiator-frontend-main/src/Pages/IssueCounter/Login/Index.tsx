@@ -1,3 +1,4 @@
+import { APP_NAME } from "../../../Constants/appName";
 import React, { useEffect, useMemo, useState } from "react";
 import { useForm, Controller } from "react-hook-form";
 import InputText from "../../../Components/InputText";
@@ -65,7 +66,7 @@ const Login: React.FC = () => {
                 });
                 applyTenantBrand(c.branding?.primaryColor, c.branding?.accentColor);
                 document.documentElement.style.setProperty("--login-text-color", readableLoginText(c.branding?.loginTextColor));
-                document.title = (c.companyName || c.name || "Radiator Management");
+                document.title = (c.companyName || c.name || APP_NAME);
             })
             .catch(() => { /* unknown code: generic page */ });
     }, [codeFromUrl]);

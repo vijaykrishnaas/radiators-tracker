@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from "react";
 
 import Icons from "../../Components/Icons";
 import InputText from "../../Components/InputText";
-import { putData, postData, deleteData } from "../../Services/ApiServices";
+import { getData, putData, postData, deleteData } from "../../Services/ApiServices";
 import { useAlertMsg } from "../../Services/AllServices";
 import EngCatalogTab from "../Engineering/Settings/EngCatalogTab";
+import FixNamesTab from "./FixNamesTab";
+import { TyreCatalogTab, TyreInvoiceTab, catalogDuplicate } from "../Tyre/Settings/TyreSettingsTabs";
 import { useSettings, AppSettings, CatalogOption } from "../../Context/SettingsContext";
 import { Badge, BtnSpinner, Callout, CardHead, Field, FormFooter, PageHeader, SegmentedControl, TabsScroll } from "../../Components/ui/Basics";
 import { AffixInput, ChipInput, Switch, Upload } from "../../Components/ui/Inputs";
@@ -39,7 +41,18 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 const IMAGE_ACCEPT = "image/png,image/jpeg,image/svg+xml,image/webp";
 const DEFAULT_LOGIN_TEXT = toHex([255, 255, 255]);
 
-type TabId = "company" | "catalog" | "people" | "bonus" | "invoice" | "salary" | "engCatalog" | "engPeople" | "engBonus" | "engInvoice";
+type TabId = "company" | "catalog" | "people" | "bonus" | "invoice" | "salary" | "engCatalog" | "engPeople" | "engBonus" | "engInvoice"
+    | "tyreCatalog" | "tyreInvoice" | "whatsapp" | "names";
+
+const WA_TEMPLATE_LABELS: Record<string, string> = {
+    bill_document: "Bill / challan",
+    payment_receipt: "Payment receipt",
+    payment_receipt_document: "Payment receipt with bill PDF",
+    owner_daily_summary: "Owner's daily summary",
+    billing_connected: "Connection test",
+};
+const WA_TONE: Record<string, "success" | "warning" | "error" | "neutral"> = { APPROVED: "success", PENDING: "warning", REJECTED: "error", MISSING: "neutral" };
+type WaStatus = { displayPhone?: string; verifiedName?: string; templates?: Record<string, { status: string; reason?: string }> };
 
 /** One card per sub-section: title + one-line description, then the body. */
 const SectionCard = ({ title, subtitle, children }: { title: string; subtitle?: React.ReactNode; children: React.ReactNode }) => (
@@ -90,18 +103,26 @@ const SettingsPage = () => {
     const [newProduct, setNewProduct] = useState("");
     const [newService, setNewService] = useState("");
     const [activeTab, setActiveTab] = useState<TabId>("company");
+    const [waStatus, setWaStatus] = useState<WaStatus | null>(null);
+    const [waState, setWaState] = useState<"idle" | "loading" | "error">("idle");
+    const [waTesting, setWaTesting] = useState(false);
+    const [ownerPhoneError, setOwnerPhoneError] = useState("");
+    const waEnabled = !!settings.whatsappEnabled;
     const serverProblem = serverAddressProblem();
     const anyUploading = Object.values(uploading).some(Boolean);
     const brokenHint = serverProblem || `Check that ${BACKEND} is reachable from this device.`;
     const [newPartLabel, setNewPartLabel] = useState("");
     const [newPartRate, setNewPartRate] = useState("");
+    const [newPartUnit, setNewPartUnit] = useState("");
 
     // Automobile tenants get a parallel set of settings tabs (parts catalog,
-    // flat bonus %, automobile-specific labels/invoice) instead of the
+    // ₹ per bill bonus, automobile-specific labels/invoice) instead of the
     // radiator catalog/price-matrix/bonus-matrix tabs. Engineering tenants use their own tab ids.
     const isAutomobile = draft.businessType === "automobile";
     const auto = draft.automobile;
+    const autoUnits = (auto?.units || []).filter(Boolean);
     const isEngineering = draft.businessType === "engineering";
+    const isTyre = draft.businessType === "tyre";
 
     // The form is filled once, from the first successful load. Later refreshes (after an upload, so the header logo
     // updates, or after Save) don't reset it, so unsaved edits are never thrown away.
@@ -110,8 +131,57 @@ const SettingsPage = () => {
         if (settingsLoaded && !seeded.current) {
             seeded.current = true;
             setDraft(settings);
+            savedSnap.current = snap(settings);
         }
     }, [settings, settingsLoaded]);
+
+    // Unsaved changes. Every edit here (a catalog brand or model added, a rate, a label) is kept only by
+    // Save All Settings; leaving the page used to drop them without a word ("my catalog changes disappear").
+    // Image links are left out of the comparison: uploads and removals are saved the moment they happen.
+    const savedSnap = useRef("");
+    const snap = (d: AppSettings) => JSON.stringify({ ...d, company: { ...d.company, logoUrl: "", qrUrl: "", signatureUrl: "", loginBgUrl: "" } });
+    const dirty = seeded.current && snap(draft) !== savedSnap.current;
+    useEffect(() => {
+        if (!dirty) return;
+        const onBeforeUnload = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+        const onLinkClick = (e: MouseEvent) => {
+            const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+            if (!a || a.target === "_blank" || (a.getAttribute("href") || "").startsWith("#")) return;
+            if (!window.confirm("You have unsaved changes in Settings. Leave without saving them?")) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+        };
+        window.addEventListener("beforeunload", onBeforeUnload);
+        document.addEventListener("click", onLinkClick, true);
+        return () => {
+            window.removeEventListener("beforeunload", onBeforeUnload);
+            document.removeEventListener("click", onLinkClick, true);
+        };
+    }, [dirty]);
+
+    const loadWaStatus = () => {
+        setWaState("loading");
+        getData("whatsapp/status")
+            .then((r: any) => { setWaStatus(r); setWaState("idle"); })
+            .catch(() => setWaState("error"));
+    };
+    useEffect(() => {
+        if (activeTab === "whatsapp" && waEnabled) loadWaStatus();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTab, waEnabled]);
+
+    const sendWaTest = async () => {
+        setWaTesting(true);
+        try {
+            const res = await postData("whatsapp/test", {});
+            callAlertMsg(res?.message || "Test message sent", "success");
+        } catch (err: any) {
+            callAlertMsg(err?.message || "Couldn't send the test message", "error");
+        } finally {
+            setWaTesting(false);
+        }
+    };
 
     const set = (path: string, value: unknown) => {
         setDraft((prev) => {
@@ -162,9 +232,46 @@ const SettingsPage = () => {
     const uploadLoginBg = (f: File | undefined) => runUpload("bg", "settings/login-bg", "loginBgUrl", "company.loginBgUrl", "Login background updated", "Background upload failed", f);
 
     const handleSave = async () => {
+        // A brand / model renamed to nothing would be saved as a blank choice that every new challan then refuses
+        // ("choose a brand"), so it is not saved.
+        if (isTyre && (draft.tyre?.brands || []).some((b) => !String(b.label || "").trim() || (b.models || []).some((m) => !String(m.label || "").trim()))) {
+            callAlertMsg("Every tyre brand and model needs a name (Tyre Catalog). Type a name or remove it, then save.", "error");
+            return;
+        }
+        // Parts are renamed in place too: a blank name or the same name twice is not saved.
+        if (isAutomobile) {
+            const parts = draft.automobile?.parts || [];
+            if (parts.some((p) => !String(p.label || "").trim())) {
+                callAlertMsg("Every part needs a name (Parts Catalog). Type a name or remove it, then save.", "error");
+                return;
+            }
+            const seen = new Set<string>();
+            const twice = parts.find((p) => { const k = slugify(p.label.trim()); if (seen.has(k)) return true; seen.add(k); return false; });
+            if (twice) {
+                callAlertMsg(`${twice.label.trim()} is in the parts catalog twice. Give each part its own name, then save.`, "error");
+                return;
+            }
+        }
+        const wa = draft.whatsapp;
+        const ownerDigits = String(wa?.ownerPhone || "").replace(/\D/g, "");
+        if (waEnabled && wa && ((wa.ownerSummary && !ownerDigits) || (ownerDigits && ownerDigits.length !== 10))) {
+            setOwnerPhoneError(wa.ownerSummary && !ownerDigits ? "Enter the owner's WhatsApp number for the daily summary" : "Enter a 10-digit mobile number");
+            setActiveTab("whatsapp");
+            callAlertMsg("Fix the owner's WhatsApp number (WhatsApp tab), then save.", "error");
+            return;
+        }
+        setOwnerPhoneError("");
+        const duplicate = isTyre ? catalogDuplicate(draft.tyre?.brands || []) : null;
+        if (duplicate) {
+            callAlertMsg(duplicate, "error");
+            return;
+        }
         try {
             setSaving(true);
-            const res = await putData("settings", draft);
+            // whatsappEnabled is set by the super admin and is not part of what a company saves.
+            const { whatsappEnabled: _omit, ...body } = draft;
+            const res = await putData("settings", body);
+            savedSnap.current = snap(draft);
             callAlertMsg(res.message || "Settings saved", "success");
             await refreshSettings();
         } catch (err: any) {
@@ -183,8 +290,8 @@ const SettingsPage = () => {
         if (draft.catalog.productTypes.some((p) => p.value === value)) return;
         set("catalog.productTypes", [...draft.catalog.productTypes, { label: newProduct.trim(), value }]);
         set(`catalog.priceMatrix.${value}`, {});
-        set(`bonus.mechanic.matrix.${value}`, {});
-        set(`bonus.labour.matrix.${value}`, {});
+        set("bonus.mechanic.amountMatrix", { ...(draft.bonus.mechanic.amountMatrix || {}), [value]: {} });
+        set("bonus.labour.amountMatrix", { ...(draft.bonus.labour.amountMatrix || {}), [value]: {} });
         setNewProduct("");
     };
 
@@ -193,12 +300,12 @@ const SettingsPage = () => {
         const matrix = { ...draft.catalog.priceMatrix };
         delete matrix[value];
         set("catalog.priceMatrix", matrix);
-        const mech = { ...draft.bonus.mechanic.matrix };
+        const mech = { ...(draft.bonus.mechanic.amountMatrix || {}) };
         delete mech[value];
-        set("bonus.mechanic.matrix", mech);
-        const lab = { ...draft.bonus.labour.matrix };
+        set("bonus.mechanic.amountMatrix", mech);
+        const lab = { ...(draft.bonus.labour.amountMatrix || {}) };
         delete lab[value];
-        set("bonus.labour.matrix", lab);
+        set("bonus.labour.amountMatrix", lab);
     };
 
     const addService = () => {
@@ -217,11 +324,14 @@ const SettingsPage = () => {
         set(`catalog.priceMatrix.${product}.${service}`, Number(price || 0));
     };
 
-    const setBonusPercent = (role: "mechanic" | "labour", product: string, service: string, percent: string) => {
-        set(`bonus.${role}.matrix.${product}.${service}`, Number(percent || 0));
+    // Bonus is in rupees only: each cell is a fixed ₹ per service line. The grid is rebuilt whole, since older settings
+    // have no amountMatrix yet (their % matrix is no longer used).
+    const setBonusAmount = (role: "mechanic" | "labour", product: string, service: string, amount: string) => {
+        const grid = draft.bonus[role].amountMatrix || {};
+        set(`bonus.${role}.amountMatrix`, { ...grid, [product]: { ...(grid[product] || {}), [service]: Math.max(Number(amount || 0), 0) } });
     };
 
-    // Same grid pattern as the price matrix, but cells are percentages.
+    // Same grid pattern as the price matrix: cells are ₹ per service line.
     const bonusMatrixGrid = (role: "mechanic" | "labour") => (
         <div className="matrix-wrap">
             <table className="matrix">
@@ -229,7 +339,7 @@ const SettingsPage = () => {
                     <tr>
                         <th scope="col">{draft.labels.product}</th>
                         {priceableServices.map((s) => (
-                            <th scope="col" key={s.value}>{s.label} (%)</th>
+                            <th scope="col" key={s.value}>{s.label} (₹)</th>
                         ))}
                     </tr>
                 </thead>
@@ -242,15 +352,15 @@ const SettingsPage = () => {
                                     <AffixInput
                                         type="number"
                                         className="num"
-                                        suffix="%"
+                                        prefix="₹"
                                         id={`bonus-${role}-${p.value}-${s.value}`}
                                         name={`bonus-${role}-${p.value}-${s.value}`}
-                                        aria-label={`${role} bonus percent for ${p.label} ${s.label}`}
+                                        aria-label={`${role} bonus ₹ for ${p.label} ${s.label}`}
                                         min={0}
-                                        max={100}
-                                        step={0.5}
-                                        value={draft.bonus[role].matrix[p.value]?.[s.value] ?? ""}
-                                        onChange={(e) => setBonusPercent(role, p.value, s.value, e.target.value)}
+                                        step={10}
+                                        placeholder="0"
+                                        value={draft.bonus[role].amountMatrix?.[p.value]?.[s.value] || ""}
+                                        onChange={(e) => setBonusAmount(role, p.value, s.value, e.target.value)}
                                     />
                                 </td>
                             ))}
@@ -264,20 +374,26 @@ const SettingsPage = () => {
     // ---- Automobile: parts catalog ----
     const addPart = () => {
         if (!newPartLabel.trim()) return;
-        const value = slugify(newPartLabel);
-        if (auto.parts.some((p) => p.value === value)) return;
+        // A duplicate is judged by the names on screen: a renamed part keeps its old stored value, which used to make
+        // adding a part under that old name do nothing at all. The new part then gets the next free value.
+        if (auto.parts.some((p) => slugify(p.label.trim()) === slugify(newPartLabel.trim()))) {
+            callAlertMsg(`${newPartLabel.trim()} is already in the parts catalog`, "error");
+            return;
+        }
+        let value = slugify(newPartLabel);
+        for (let n = 2; auto.parts.some((p) => p.value === value); n++) value = `${slugify(newPartLabel)}-${n}`;
         set("automobile.parts", [
             ...auto.parts,
-            { label: newPartLabel.trim(), value, rate: Number(newPartRate || 0) },
+            { label: newPartLabel.trim(), value, rate: Number(newPartRate || 0), ...(newPartUnit ? { unit: newPartUnit } : {}) },
         ]);
-        setNewPartLabel(""); setNewPartRate("");
+        setNewPartLabel(""); setNewPartRate(""); setNewPartUnit("");
     };
 
     const removePart = (value: string) => {
         set("automobile.parts", auto.parts.filter((p) => p.value !== value));
     };
 
-    const updatePartField = (value: string, field: "label" | "rate", fieldValue: string) => {
+    const updatePartField = (value: string, field: "label" | "rate" | "unit", fieldValue: string) => {
         set(
             "automobile.parts",
             auto.parts.map((p) =>
@@ -308,10 +424,11 @@ const SettingsPage = () => {
         </Field>
     );
 
-    const pctField = (id: string, label: string, value: number, onChange: (n: number) => void) => (
+    // Bonus is in rupees only.
+    const rupeeField = (id: string, label: string, value: number | undefined, onChange: (n: number) => void) => (
         <Field label={label} htmlFor={id}>
-            <AffixInput id={id} name={id} type="number" className="num" suffix="%" min={0} max={100} step={0.5} value={value}
-                onChange={(e) => onChange(Number(e.target.value || 0))} />
+            <AffixInput id={id} name={id} type="number" className="num" prefix="₹" min={0} step={10} value={value || ""} placeholder="0"
+                onChange={(e) => onChange(Math.max(Number(e.target.value || 0), 0))} />
         </Field>
     );
 
@@ -331,6 +448,10 @@ const SettingsPage = () => {
         ["engPeople", "Mechanics"],
         ["engBonus", "Bonus"],
         ["engInvoice", "Invoice"],
+    ] : isTyre ? [
+        ["company", "Company"],
+        ["tyreCatalog", "Tyre Catalog"],
+        ["tyreInvoice", "Labels & Challan"],
     ] : isAutomobile ? [
         ["company", "Company"],
         ["catalog", "Parts Catalog"],
@@ -347,6 +468,11 @@ const SettingsPage = () => {
         ["salary", "Salary"],
     ];
 
+    const waTab: ReadonlyArray<readonly [TabId, string]> = waEnabled ? [["whatsapp", "WhatsApp"]] : [];
+    // Tyre bills carry no part, unit or mechanic names, so there is nothing to fix there.
+    const namesTab: ReadonlyArray<readonly [TabId, string]> = isTyre ? [] : [["names", "Fix names"]];
+    const allTabs = [...tabs, ...waTab, ...namesTab];
+
     // ---- Branding preview (rendered from the same buildBrand() the app uses) ----
     const primary = draft.branding.primaryColor;
     const [themePref] = useThemePref();
@@ -361,8 +487,8 @@ const SettingsPage = () => {
         "--brand-solid-border": brand.solidBorder,
     } as React.CSSProperties;
 
-    const agentLabel = isAutomobile ? auto.labels.agent : draft.labels.agent;
-    const workerLabel = isAutomobile ? auto.labels.worker : draft.labels.worker;
+    const agentLabel = isAutomobile ? auto.labels.agent : isTyre ? draft.tyre.labels.agent : draft.labels.agent;
+    const workerLabel = isAutomobile ? auto.labels.worker : isTyre ? draft.tyre.labels.worker : draft.labels.worker;
 
     const saveButton = (
         <button type="button" className="btn btn-primary" onClick={handleSave} disabled={saving || settingsLoading || !settingsLoaded || anyUploading}>
@@ -388,7 +514,7 @@ const SettingsPage = () => {
                 {phone ? (
                     <Field label="Section" htmlFor="settings-section">
                         <select id="settings-section" className="form-select" value={activeTab} onChange={(e) => setActiveTab(e.target.value as TabId)}>
-                            {tabs.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                            {allTabs.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                         </select>
                     </Field>
                 ) : (
@@ -397,7 +523,7 @@ const SettingsPage = () => {
                             label="Settings sections"
                             value={activeTab}
                             onChange={setActiveTab}
-                            options={tabs.map(([value, label]) => ({ value, label }))}
+                            options={allTabs.map(([value, label]) => ({ value, label }))}
                         />
                     </TabsScroll>
                 )}
@@ -481,6 +607,12 @@ const SettingsPage = () => {
                                     <InputText id="new-part-label" value={newPartLabel} placeholder="e.g. Engine Oil 15W40"
                                         onChange={(e) => setNewPartLabel(e.target.value)} />
                                 </Field>
+                                <Field label="Unit" htmlFor="new-part-unit">
+                                    <select id="new-part-unit" className="form-select" value={newPartUnit} onChange={(e) => setNewPartUnit(e.target.value)}>
+                                        <option value="">—</option>
+                                        {autoUnits.map((u) => <option key={u} value={u}>{u}</option>)}
+                                    </select>
+                                </Field>
                                 <Field label="Default rate (₹)" htmlFor="new-part-rate">
                                     <InputText id="new-part-rate" type="number" className="num" value={newPartRate} placeholder="e.g. 450"
                                         onChange={(e) => setNewPartRate(e.target.value)} />
@@ -495,6 +627,7 @@ const SettingsPage = () => {
                                     <thead>
                                         <tr>
                                             <th scope="col">Part name</th>
+                                            <th scope="col">Unit</th>
                                             <th scope="col">Rate (₹)</th>
                                             <th scope="col"><span className="visually-hidden">Actions</span></th>
                                         </tr>
@@ -507,6 +640,13 @@ const SettingsPage = () => {
                                                         onChange={(e) => updatePartField(p.value, "label", e.target.value)} />
                                                 </th>
                                                 <td>
+                                                    <select className="form-select" aria-label={`${p.label} unit`} value={p.unit || ""}
+                                                        onChange={(e) => updatePartField(p.value, "unit", e.target.value)}>
+                                                        <option value="">—</option>
+                                                        {[...autoUnits, ...(p.unit && !autoUnits.includes(p.unit) ? [p.unit] : [])].map((u) => <option key={u} value={u}>{u}</option>)}
+                                                    </select>
+                                                </td>
+                                                <td>
                                                     <AffixInput prefix="₹" type="number" className="num" aria-label={`${p.label} rate`} value={p.rate}
                                                         onChange={(e) => updatePartField(p.value, "rate", e.target.value)} />
                                                 </td>
@@ -518,14 +658,17 @@ const SettingsPage = () => {
                                             </tr>
                                         ))}
                                         {!auto.parts.length && (
-                                            <tr><td colSpan={3} className="t-muted text-center py-3">No parts yet</td></tr>
+                                            <tr><td colSpan={4} className="t-muted text-center py-3">No parts yet</td></tr>
                                         )}
                                     </tbody>
                                 </table>
                             </div>
                             <span className="field-help">
-                                Picking a part on the bill form auto-fills its rate; one-off items can still be typed freely.
+                                Picking a part on the bill form auto-fills its unit and rate; one-off items can still be typed freely.
                             </span>
+                        </SectionCard>
+                        <SectionCard title="Units" subtitle="Units to pick on each bill line, e.g. pcs, set, L. Printed next to the quantity.">
+                            <ChipInput id="unit-list" label="Units" values={autoUnits} onChange={(v) => set("automobile.units", v)} />
                         </SectionCard>
                     </>
                 )}
@@ -621,35 +764,36 @@ const SettingsPage = () => {
                     </>
                 )}
 
-                {/* ---- Automobile: flat-% Bonus ---- */}
+                {/* ---- Automobile: ₹ per bill Bonus ---- */}
                 {activeTab === "bonus" && isAutomobile && (
-                    <SectionCard title="Bonus configuration" subtitle="Flat percentages of each bill's net total.">
+                    <SectionCard title="Bonus configuration" subtitle="A fixed amount per bill.">
                         <div className="form-grid settings-three">
-                            {pctField("auto-mech-pct", `${auto.labels.agent} Bonus % (of net bill total)`, auto.bonus.mechanicPercent,
-                                (n) => set("automobile.bonus.mechanicPercent", n))}
-                            {pctField("auto-labour-pct", `${auto.labels.worker} Bonus % (of net bill total)`, auto.bonus.labourPercent,
-                                (n) => set("automobile.bonus.labourPercent", n))}
+                            {rupeeField("auto-mech-amt", `${auto.labels.agent} bonus per bill`, auto.bonus.mechanicAmount,
+                                (n) => set("automobile.bonus.mechanicAmount", n))}
+                            {rupeeField("auto-labour-amt", `${auto.labels.worker} bonus per bill (shared)`, auto.bonus.labourAmount,
+                                (n) => set("automobile.bonus.labourAmount", n))}
                             {monthSelect("auto-year-start-month", auto.bonus.yearStartMonth, (n) => set("automobile.bonus.yearStartMonth", n))}
                         </div>
                         <span className="field-help">
                             {auto.labels.agent} bonus settles yearly; {auto.labels.worker.toLowerCase()} bonus settles daily and is split equally
-                            among the workers listed on each bill. Both are a flat percentage of the bill's net (post-discount) total,
-                            paid in proportion to the amount collected.
+                            among the workers listed on each bill. Each bill with a total earns these fixed amounts, paid in proportion
+                            to the amount collected.
                         </span>
                     </SectionCard>
                 )}
 
                 {/* ---- Bonus (radiator) ---- */}
                 {activeTab === "bonus" && !isAutomobile && (() => {
-                    // Each role: % of the service prices (matrix) or a fixed ₹ per bill. Older settings have no mode yet.
+                    // Each role: a fixed ₹ per service line (grid) or a fixed ₹ per bill. Rupees only; an older "percent" mode
+                    // (or none) is shown and saved as ₹ per service.
                     const modeSwitch = (role: "mechanic" | "labour") => (
                         <Field label="Bonus type" labelId={`${role}-mode-label`}>
-                            <SegmentedControl<"percent" | "amount">
+                            <SegmentedControl<"line" | "amount">
                                 label={`${role === "mechanic" ? "Mechanic" : draft.labels.worker} bonus type`}
                                 radio
                                 full
-                                options={[{ value: "percent", label: "% of service price" }, { value: "amount", label: "₹ per bill" }]}
-                                value={draft.bonus[role].mode === "amount" ? "amount" : "percent"}
+                                options={[{ value: "line", label: "₹ per service" }, { value: "amount", label: "₹ per bill" }]}
+                                value={draft.bonus[role].mode === "amount" ? "amount" : "line"}
                                 onChange={(v) => set(`bonus.${role}.mode`, v)}
                             />
                         </Field>
@@ -667,21 +811,21 @@ const SettingsPage = () => {
                         <>
                             <SectionCard title="Mechanic bonus" subtitle={mechFixed
                                 ? "Settled yearly. A fixed amount per bill, paid in proportion to the amount collected on the bill."
-                                : "Settled yearly. Bonus = service price × percent, paid in proportion to the amount collected on the bill."}>
+                                : "Settled yearly. A fixed amount for each service line on the bill, paid in proportion to the amount collected."}>
                                 <div className="form-grid settings-three mb-3">
                                     {modeSwitch("mechanic")}
                                     {mechFixed && amountField("mechanic", "Mechanic bonus per bill")}
                                 </div>
                                 {!mechFixed && bonusMatrixGrid("mechanic")}
                                 <div className="form-grid settings-three mt-3">
-                                    {!mechFixed && pctField("mech-default-pct", "Default % (Other / unmatched)", draft.bonus.mechanic.defaultPercent,
-                                        (n) => set("bonus.mechanic.defaultPercent", n))}
+                                    {!mechFixed && rupeeField("mech-default-amt", "Default ₹ per service (Other / unmatched)", draft.bonus.mechanic.defaultAmount,
+                                        (n) => set("bonus.mechanic.defaultAmount", n))}
                                     {monthSelect("year-start-month", draft.bonus.mechanic.yearStartMonth, (n) => set("bonus.mechanic.yearStartMonth", n))}
                                 </div>
                             </SectionCard>
                             <SectionCard title={`${draft.labels.worker} bonus`} subtitle={labFixed
                                 ? "Settled daily. A fixed amount per bill, split equally among the workers on the bill."
-                                : "Settled daily, split equally per bill."}>
+                                : "Settled daily. A fixed amount for each service line, split equally among the workers on the bill."}>
                                 <div className="form-grid settings-three mb-3">
                                     {modeSwitch("labour")}
                                     {labFixed && amountField("labour", `${draft.labels.worker} bonus per bill (shared)`)}
@@ -690,8 +834,8 @@ const SettingsPage = () => {
                                     <>
                                         {bonusMatrixGrid("labour")}
                                         <div className="form-grid settings-three mt-3">
-                                            {pctField("labour-default-pct", "Default % (Other / unmatched)", draft.bonus.labour.defaultPercent,
-                                                (n) => set("bonus.labour.defaultPercent", n))}
+                                            {rupeeField("labour-default-amt", "Default ₹ per service (Other / unmatched)", draft.bonus.labour.defaultAmount,
+                                                (n) => set("bonus.labour.defaultAmount", n))}
                                         </div>
                                     </>
                                 )}
@@ -775,7 +919,7 @@ const SettingsPage = () => {
                             </div>
                             <span className="field-help">
                                 Working days control the salary formula: net = base salary × present days / working days
-                                in the settlement period. Applies identically to radiator and automobile tenants.
+                                in the settlement period. Applies identically to radiator, automobile and tyre tenants.
                             </span>
                         </SectionCard>
                         <SectionCard title="Payslip" subtitle="Heading and footer printed on each payslip.">
@@ -786,6 +930,77 @@ const SettingsPage = () => {
                         </SectionCard>
                     </>
                 )}
+
+                {/* ---- WhatsApp (only when the super admin has enabled it) ---- */}
+                {waEnabled && activeTab === "whatsapp" && (
+                    <>
+                        <SectionCard title="WhatsApp connection" subtitle="Set up by your administrator. Bills and receipts go from this number.">
+                            {waState === "loading" && !waStatus && <p className="t-muted m-0">Loading…</p>}
+                            {waState === "error" && (
+                                <Callout tone="error" title="Couldn't load WhatsApp status">
+                                    <button type="button" className="btn btn-link p-0 align-baseline" onClick={loadWaStatus}>Try again</button>
+                                </Callout>
+                            )}
+                            {waStatus && (
+                                <div className="d-grid gap-2">
+                                    <dl className="kv-list">
+                                        <div><dt>Number</dt><dd>{waStatus.displayPhone || "—"}</dd></div>
+                                        <div><dt>Verified name</dt><dd>{waStatus.verifiedName || "—"}</dd></div>
+                                    </dl>
+                                    <ul className="list-unstyled d-grid gap-2 m-0">
+                                        {Object.entries(waStatus.templates || {}).map(([name, t]) => (
+                                            <li key={name} className="d-flex flex-wrap align-items-center gap-2">
+                                                <span className="flex-grow-1">{WA_TEMPLATE_LABELS[name] || name}</span>
+                                                <Badge tone={WA_TONE[t.status] || "neutral"} dot>{t.status}</Badge>
+                                                {t.reason && <span className="t-sm t-muted w-100">{t.reason}</span>}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                    <span className="field-help">A message type sends only after its template is approved.</span>
+                                </div>
+                            )}
+                        </SectionCard>
+                        <SectionCard title="What to send" subtitle="Each message type is yours to switch on or off. Save All Settings to apply.">
+                            <div className="form-grid">
+                                <Switch id="wa-bill-tick" label="Tick 'Send on WhatsApp' by default when saving a bill" checked={!!draft.whatsapp.billDefaultTick}
+                                    onChange={(v) => set("whatsapp.billDefaultTick", v)} />
+                                <Switch id="wa-receipt" label="Send a payment receipt" checked={!!draft.whatsapp.receipt}
+                                    onChange={(v) => set("whatsapp.receipt", v)} />
+                                <Switch id="wa-receipt-pdf" label="Attach the updated bill PDF to receipts" checked={!!draft.whatsapp.receiptPdf}
+                                    disabled={!draft.whatsapp.receipt} onChange={(v) => set("whatsapp.receiptPdf", v)} />
+                                <Switch id="wa-summary" label="Daily summary to owner" checked={!!draft.whatsapp.ownerSummary}
+                                    onChange={(v) => set("whatsapp.ownerSummary", v)} />
+                            </div>
+                            <div className="form-grid mt-3">
+                                <Field label="Owner's WhatsApp number" htmlFor="wa-owner-phone" required={!!draft.whatsapp.ownerSummary} error={ownerPhoneError}
+                                    help="10-digit mobile number">
+                                    <input id="wa-owner-phone" className={`form-control${ownerPhoneError ? " is-invalid" : ""}`} inputMode="numeric" maxLength={10}
+                                        value={draft.whatsapp.ownerPhone || ""}
+                                        onChange={(e) => { setOwnerPhoneError(""); set("whatsapp.ownerPhone", e.target.value.replace(/\D/g, "").slice(0, 10)); }} />
+                                </Field>
+                                <Field label="Summary time" htmlFor="wa-summary-time">
+                                    <input id="wa-summary-time" type="time" className="form-control" value={draft.whatsapp.summaryTime || "20:00"}
+                                        onChange={(e) => set("whatsapp.summaryTime", e.target.value)} />
+                                </Field>
+                            </div>
+                            <p className="t-sm t-muted mt-3 mb-0">
+                                {draft.company.phone1?.trim()
+                                    ? <>When a customer replies, they get an automatic answer asking them to call <strong className="t-strong">{draft.company.phone1}</strong>.</>
+                                    : <>When a customer replies, they get an automatic answer with your Company phone 1. Set Company › Phone 1 first.</>}
+                            </p>
+                            <div className="mt-3">
+                                <button type="button" className="btn btn-secondary" onClick={sendWaTest} disabled={waTesting || dirty}>
+                                    <BtnSpinner show={waTesting} />Send test message to owner
+                                </button>
+                                {dirty && <span className="field-help d-block">Save your changes first. The test uses the saved number.</span>}
+                            </div>
+                        </SectionCard>
+                    </>
+                )}
+
+                {/* ---- Tyre tenants only ---- */}
+                {isTyre && activeTab === "tyreCatalog" && <TyreCatalogTab tyre={draft.tyre} set={set} />}
+                {isTyre && activeTab === "tyreInvoice" && <TyreInvoiceTab tyre={draft.tyre} set={set} />}
 
                 {/* ---- Engineering tenants only ---- */}
                 {isEngineering && draft.engineering && activeTab === "engCatalog" && (
@@ -800,56 +1015,52 @@ const SettingsPage = () => {
                     </SectionCard>
                 )}
 
-                {isEngineering && draft.engineering && activeTab === "engBonus" && (() => {
-                    // Whole object on every change: tenants created before these settings have no engineering.bonus yet.
-                    const eb = { mechanicMode: "percent" as const, mechanicPercent: 0, mechanicAmount: 0, ...(draft.engineering.bonus || {}) };
-                    const setEb = (patch: Partial<typeof eb>) => set("engineering.bonus", { ...eb, ...patch });
-                    const fixed = eb.mechanicMode === "amount";
-                    return (
-                        <SectionCard title="Mechanic bonus" subtitle="A percentage of each bill, or a fixed amount per bill.">
-                            <div className="form-grid settings-three">
-                                <Field label="Bonus type" labelId="eng-mech-mode-label">
-                                    <SegmentedControl<"percent" | "amount">
-                                        label="Bonus type"
-                                        radio
-                                        full
-                                        options={[{ value: "percent", label: "% of bill" }, { value: "amount", label: "₹ per bill" }]}
-                                        value={eb.mechanicMode}
-                                        onChange={(v) => setEb({ mechanicMode: v })}
-                                    />
-                                </Field>
-                                {fixed ? (
-                                    <Field label="Mechanic bonus per bill" htmlFor="eng-mech-amt">
-                                        <AffixInput id="eng-mech-amt" name="eng-mech-amt" type="number" className="num" prefix="₹" min={0} step={10} value={eb.mechanicAmount || ""} placeholder="0"
-                                            onChange={(e) => setEb({ mechanicAmount: Math.max(Number(e.target.value || 0), 0) })} />
-                                    </Field>
-                                ) : (
-                                    pctField("eng-mech-pct", "Mechanic bonus % (of net bill total)", eb.mechanicPercent, (n) => setEb({ mechanicPercent: n }))
-                                )}
-                            </div>
-                            <span className="field-help">
-                                {fixed
-                                    ? "Each bill earns its mechanic this fixed amount (bills with a zero total earn nothing). "
-                                    : "Each bill earns its mechanic this percentage of the bill's net (post-discount) total. "}
-                                It becomes payable in proportion to the amount collected. Bonus settles once a year; the year starts in the month set under Service Catalog<Icons iconName="chevron-right" className="icon-14 mx-1" />
-                                Financial year. After changing the bonus, use Recalculate on the Bonus page to re-price existing bills.
-                            </span>
-                        </SectionCard>
-                    );
-                })()}
+                {isEngineering && draft.engineering && activeTab === "engBonus" && (
+                    <SectionCard title="Mechanic bonus" subtitle="A fixed amount per bill.">
+                        <div className="form-grid settings-three">
+                            {rupeeField("eng-mech-amt", "Mechanic bonus per bill", draft.engineering.bonus?.mechanicAmount,
+                                (n) => set("engineering.bonus", { ...(draft.engineering.bonus || {}), mechanicAmount: n }))}
+                        </div>
+                        <span className="field-help">
+                            Each bill with a total earns its mechanic this fixed amount. It becomes payable in proportion to the amount collected.
+                            Bonus settles once a year; the year starts in the month set under Service Catalog<Icons iconName="chevron-right" className="icon-14 mx-1" />
+                            Financial year. After changing the bonus, use Recalculate on the Bonus page to re-price existing bills.
+                        </span>
+                    </SectionCard>
+                )}
 
                 {isEngineering && draft.engineering?.invoice && activeTab === "engInvoice" && (
                     <SectionCard title="Invoice options" subtitle="Title, footer and extras printed on every invoice.">
                         <div className="form-grid">
                             {textField("Bill title", "engineering.invoice.billTitle", draft.engineering.invoice.billTitle, "CASH / CREDIT BILL")}
                             {textField("Footer note", "engineering.invoice.footerNote", draft.engineering.invoice.footerNote)}
+                            {textField("GST No (printed under your address)", "engineering.invoice.gstNo", draft.engineering.invoice.gstNo || "", "e.g. 33ABCDE1234F1Z5")}
+                            <Field label="Company name size on the bill" htmlFor="eng-title-size">
+                                <select id="eng-title-size" className="form-select" value={draft.engineering.invoice.titleSize || "medium"}
+                                    onChange={(e) => set("engineering.invoice.titleSize", e.target.value)}>
+                                    <option value="small">Small</option>
+                                    <option value="medium">Medium</option>
+                                    <option value="large">Large</option>
+                                </select>
+                            </Field>
+                            {textField("Owner name", "engineering.invoice.ownerName", draft.engineering.invoice.ownerName || "", "e.g. R. Kumar")}
                         </div>
                         <div className="mt-3">{invoiceSwitches("eng-", "engineering.invoice", draft.engineering.invoice)}</div>
+                        <div className="form-grid mt-3">
+                            <Switch id="eng-show-owner" label={'Print owner name on the bill ("Prop: <name>" under the company name)'} checked={!!draft.engineering.invoice.showOwner}
+                                onChange={(v) => set("engineering.invoice.showOwner", v)} />
+                        </div>
                     </SectionCard>
+                )}
+                {activeTab === "names" && !isTyre && (
+                    <FixNamesTab blocked={dirty} onRenamed={async () => { seeded.current = false; await refreshSettings(); }} />
                 )}
             </div>
 
-            <FormFooter>{saveButton}</FormFooter>
+            <FormFooter>
+                {dirty && <span className="me-auto" role="status"><Badge tone="warning" dot>Unsaved changes</Badge> <span className="t-sm t-muted">Press Save All Settings to keep them</span></span>}
+                {saveButton}
+            </FormFooter>
 
             <ConfirmDialog
                 open={!!confirmRemove}

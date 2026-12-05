@@ -4,13 +4,16 @@
 // deleting a bill (or an entry) can never leave the count out of step. Selling more than is in stock is allowed (the
 // bill form only warns); the part then shows a negative stock until the missing purchase is entered.
 // Collection: "stockentries". Never referenced by radiator / engineering code paths.
+// Tyre tenants use the same code: their catalog is the brand → model list (a "part" is one brand + model, keyed
+// "<brand>:<model>") and their bills are the delivery challans in "tyrebills", whose lines carry the same
+// partRef / particulars / qty / amount fields.
 import { connectDB } from "../config/db.js";
 import { ObjectId } from "mongodb";
 import moment from "moment";
 import { getSettings } from "./settings.dao.js";
 import { toClientId } from "../utils/tenant.js";
 import { escapeRegex, toMoney, toValidDate } from "../utils/sanitize.js";
-import { parseSort, findSortedPage } from "../utils/listSort.js";
+import { parseSort, findSortedPage, countMatching } from "../utils/listSort.js";
 
 const COLLECTION = "stockentries";
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -23,15 +26,31 @@ function badRequest(message) {
 
 const cleanText = (v, max = 200) => String(v ?? "").trim().slice(0, max);
 
-// Validates a stock entry against the tenant's parts catalog. Quantities may be fractional (litres of oil).
+// The tenant's sellable catalog as flat { value, label, rate } parts, and the collection its bills live in.
+export function inventorySource(settings) {
+  if (settings?.businessType === "tyre") {
+    const parts = [];
+    for (const b of settings?.tyre?.brands || []) {
+      for (const m of b.models || []) {
+        parts.push({ value: `${b.value}:${m.value}`, label: `${b.label} ${m.label}`.trim(), rate: Number(m.rate) || 0 });
+      }
+    }
+    return { parts, bills: "tyrebills", wholeUnits: true };
+  }
+  return { parts: settings?.automobile?.parts || [], bills: "autobills", wholeUnits: false };
+}
+
+// Validates a stock entry against the tenant's parts catalog. Quantities may be fractional (litres of oil), except
+// tyres, which are counted whole.
 async function buildEntry(clientId, data) {
   const settings = await getSettings(clientId);
-  const parts = settings?.automobile?.parts || [];
+  const { parts, wholeUnits } = inventorySource(settings);
   const partRef = String(data.partRef || "");
   const part = parts.find((p) => p.value === partRef);
   if (!part) throw badRequest("Pick a part from the parts catalog");
   const qty = toMoney(data.qty, "qty");
   if (!(qty > 0)) throw badRequest("qty must be more than 0");
+  if (wholeUnits && !Number.isInteger(qty)) throw badRequest("qty must be a whole number");
   return {
     partRef,
     partLabel: part.label,
@@ -78,10 +97,15 @@ export async function listStockEntries(clientId, { partRef = "", search = "", fr
   const db = await connectDB();
   const query = { clientId: toClientId(clientId) };
   if (partRef) query.partRef = String(partRef);
+  // An entry keeps the part's name from the day it was entered; a part renamed in Settings since then is shown and
+  // found under its current name (its value, and so its stock, stays the same).
+  const { parts } = inventorySource(await getSettings(clientId));
   const text = String(search || "").trim();
   if (text) {
     const rx = { $regex: escapeRegex(text), $options: "i" };
-    query.$or = [{ partLabel: rx }, { supplier: rx }, { note: rx }];
+    const needle = text.toLowerCase();
+    const renamed = parts.filter((p) => p.label.toLowerCase().includes(needle)).map((p) => p.value);
+    query.$or = [{ partLabel: rx }, { supplier: rx }, { note: rx }, ...(renamed.length ? [{ partRef: { $in: renamed } }] : [])];
   }
   if (from || to) {
     query.date = {};
@@ -90,18 +114,20 @@ export async function listStockEntries(clientId, { partRef = "", search = "", fr
   }
   const coll = db.collection(COLLECTION);
   const [total, entries] = await Promise.all([
-    coll.countDocuments(query),
+    countMatching(coll, query),
     findSortedPage(coll, query, parseSort(sortQuery, ENTRY_SORT, { date: -1, createdAt: -1 }), (page - 1) * limit, limit),
   ]);
-  return { total, page, totalPages: Math.ceil(total / limit) || 1, entries };
+  const labelOf = new Map(parts.map((p) => [p.value, p.label]));
+  const named = entries.map((e) => (labelOf.has(e.partRef) ? { ...e, partLabel: labelOf.get(e.partRef) } : e));
+  return { total, page, totalPages: Math.ceil(total / limit) || 1, entries: named };
 }
 
 // Units sold per catalog part, from every bill line that carries a partRef.
-async function salesByPart(db, cid, partRef = null) {
+async function salesByPart(db, cid, billsCollection, partRef = null) {
   // On the bill, $elemMatch: "at least one line has a part" ($nin on the array would drop a bill as soon as ANY of
   // its lines is free-typed). After $unwind each line is checked on its own.
   const linePart = partRef ? partRef : { $nin: [null, ""] };
-  return db.collection("autobills").aggregate([
+  return db.collection(billsCollection).aggregate([
     { $match: { clientId: cid, items: { $elemMatch: { partRef: linePart } } } },
     { $unwind: "$items" },
     { $match: { "items.partRef": linePart } },
@@ -126,7 +152,7 @@ export async function getInventorySummary(clientId) {
   const db = await connectDB();
   const cid = toClientId(clientId);
   const settings = await getSettings(clientId);
-  const catalog = settings?.automobile?.parts || [];
+  const { parts: catalog, bills } = inventorySource(settings);
 
   const [ins, outs] = await Promise.all([
     db.collection(COLLECTION).aggregate([
@@ -143,7 +169,7 @@ export async function getInventorySummary(clientId) {
         },
       },
     ]).toArray(),
-    salesByPart(db, cid),
+    salesByPart(db, cid, bills),
   ]);
 
   const inBy = new Map(ins.map((r) => [r._id, r]));
@@ -195,9 +221,10 @@ export async function getPartMovements(clientId, partRef, limit = 100) {
   const db = await connectDB();
   const cid = toClientId(clientId);
   const ref = String(partRef || "");
+  const source = inventorySource(await getSettings(clientId));
   const [ins, bills] = await Promise.all([
     db.collection(COLLECTION).find({ clientId: cid, partRef: ref }).sort({ date: -1 }).limit(limit).toArray(),
-    db.collection("autobills").find({ clientId: cid, "items.partRef": ref }).sort({ billDate: -1 }).limit(limit).toArray(),
+    db.collection(source.bills).find({ clientId: cid, "items.partRef": ref }).sort({ billDate: -1 }).limit(limit).toArray(),
   ]);
   const moves = [
     ...ins.map((e) => ({ kind: "in", date: e.date, qty: e.qty, buyPrice: e.buyPrice, supplier: e.supplier, note: e.note, id: String(e._id) })),

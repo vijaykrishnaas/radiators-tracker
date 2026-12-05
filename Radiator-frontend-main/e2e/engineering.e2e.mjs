@@ -27,6 +27,8 @@ function settingsFor(type) {
   turbo.items.find((i) => i.value === "hold-set").prices.bs3 = 500;
   turbo.items.find((i) => i.value === "o-ring-kit-change").prices.bs3 = 2000;
   s.engineering.quickAdd = [{ type: "compressor", item: "piston" }];
+  s.engineering.invoice.ownerName = "R. Kumar";
+  s.engineering.invoice.showOwner = true;
   return s;
 }
 
@@ -247,7 +249,7 @@ async function run(type) {
   await c2.locator('div[class*="__control"]').nth(1).click({ force: true });
   await page.waitForTimeout(300);
   const menu = await page.locator("[class*='menu']").last().innerText();
-  ok("eng: BS-6 compressor hides 'Block bush change', shows 'Sleeve fixing'", !/Block bush change/.test(menu) && /Sleeve fixing/.test(menu), menu.replace(/\s+/g, " "));
+  ok("eng: BS-6 compressor still offers 'Block bush change', marked as having no price; 'Sleeve fixing' is priced", /Block bush change \(no price set\)/.test(menu) && /Sleeve fixing(?! \(no price)/.test(menu), menu.replace(/\s+/g, " "));
   await page.keyboard.press("Escape");
   // Back to BS-3: the change re-applies catalog rates on every card, so retype the manual values afterwards.
   await page.locator("#eng-bs").focus(); await page.keyboard.press("ArrowDown");
@@ -288,6 +290,9 @@ async function run(type) {
   });
   ok("eng: billing money columns are right-aligned (header + cells) with tabular numerals", tbl.thNet === "right" && tbl.thBal === "right" && tbl.tdNet === "right" && /tabular-nums/.test(tbl.tabular), JSON.stringify(tbl));
   ok("eng: billing table column is labelled Total (not Net)", (await page.locator(".table thead th").allTextContents()).some((t) => t.trim() === "Total") && !(await page.locator(".table thead th").allTextContents()).some((t) => t.trim() === "Net"));
+  const heads = (await page.locator(".table thead th").allTextContents()).map((t) => t.trim());
+  ok("eng: bills table has a Discount column between Total and Received, showing the bill's discount", heads.indexOf("Discount") === heads.indexOf("Total") + 1 && heads.indexOf("Received") === heads.indexOf("Discount") + 1
+    && (await page.locator(".table tbody tr").first().locator("td").nth(heads.indexOf("Discount")).innerText()).includes("50.00"), heads.join(" | "));
   ok("eng: billing truck number is emphasised (semibold)", parseInt(tbl.truckW, 10) >= 500, tbl.truckW);
   const firstTd = page.locator(".table tbody tr").first().locator("td").nth(2);
   const bgBefore = await firstTd.evaluate((el) => getComputedStyle(el).backgroundColor);
@@ -398,19 +403,16 @@ async function run(type) {
   const tabs = await page.getByRole("tablist").innerText();
   ok("eng: settings tabs = Company/Service Catalog/Mechanics/Bonus/Invoice", /Service Catalog/.test(tabs) && /Mechanics/.test(tabs) && /Bonus/.test(tabs) && !/Salary|Catalog & Pricing/.test(tabs), tabs.replace(/\s+/g, " "));
   await openSettingsTab("Bonus");
-  const pct = page.getByLabel("Mechanic bonus % (of net bill total)");
-  ok("eng: Settings Bonus tab has a mechanic bonus % (default 0, no labour %)", (await pct.count()) === 1 && (await pct.inputValue()) === "0" && (await page.getByLabel(/Labour bonus/i).count()) === 0, String(await pct.count() && await pct.inputValue()));
-  await pct.fill("7.5");
-  ok("eng: bonus % can be changed", (await pct.inputValue()) === "7.5");
-  // ₹ per bill: switching the type swaps the % field for a ₹ field, and Save sends mode + amount.
-  await page.getByRole("radio", { name: "₹ per bill" }).click();
-  ok("eng: '₹ per bill' replaces the % field with a ₹ amount", (await page.locator("#eng-mech-amt").count()) === 1 && (await page.locator("#eng-mech-pct").count()) === 0);
-  await page.locator("#eng-mech-amt").fill("500");
+  // Bonus is in rupees only: one ₹ per bill box, no % box, no type switch, no labour bonus.
+  const amt = page.locator("#eng-mech-amt");
+  ok("eng: Settings Bonus tab has only a mechanic ₹ per bill (no %, no labour)", (await amt.count()) === 1 && (await page.getByText(/%/).filter({ hasText: /bonus/i }).count()) === 0
+    && (await page.getByRole("radio", { name: /% of bill/ }).count()) === 0 && (await page.getByLabel(/Labour bonus/i).count()) === 0, String(await amt.count()));
+  await amt.fill("500");
   const putReq = page.waitForRequest((r) => r.method() === "PUT" && new URL(r.url()).pathname === "/settings", { timeout: 5000 }).catch(() => null);
   await page.locator(".page-header .btn-primary, .form-footer .btn-primary").filter({ hasText: /Save/ }).first().click();
   const put = await putReq;
   const eb = put ? put.postDataJSON()?.engineering?.bonus : null;
-  ok("eng: saving sends bonus mode 'amount' with ₹500 (and keeps the %)", eb?.mechanicMode === "amount" && eb?.mechanicAmount === 500 && eb?.mechanicPercent === 7.5, JSON.stringify(eb));
+  ok("eng: saving sends the mechanic bonus as ₹500 per bill", eb?.mechanicAmount === 500, JSON.stringify(eb));
   await openSettingsTab("Service Catalog");
   await page.waitForTimeout(500);
   ok("eng: catalog grid shows Turbo items", (await page.locator(".cat-item input[value='Hold set']").count()) > 0);
@@ -427,9 +429,9 @@ async function run(type) {
   const savedHold = cp ? cp.postDataJSON()?.engineering?.serviceTypes?.find((t) => t.value === "turbo")?.items?.find((i) => i.value === "hold-set") : null;
   ok("eng: saving settings sends the item cost per BS model", savedHold?.costs?.bs3 === 320, JSON.stringify(savedHold ?? (cp ? Object.keys(cp.postDataJSON()?.engineering || {}) : "no PUT")));
   await page.screenshot({ path: `${S}/eng-catalog-costs.png` });
-  // Bill numbering input and Financial year select should look like one control family (44px, 8px, white, same type).
-  const numCtl = await page.evaluate(() => [...document.querySelectorAll("#cat-bill-start, #cat-fy-month")].map((e) => { const c = getComputedStyle(e); return { tag: e.tagName, h: Math.round(e.getBoundingClientRect().height), r: c.borderTopLeftRadius, bg: c.backgroundColor, fs: c.fontSize, fw: c.fontWeight }; }));
-  ok("eng: bill-numbering input and financial-year select match (44px, 8px, white, same type)", numCtl.length === 2 && numCtl.every((c) => c.h === 44 && c.r === "8px" && c.bg === "rgb(255, 255, 255)") && numCtl[0].fs === numCtl[1].fs && numCtl[0].fw === numCtl[1].fw, JSON.stringify(numCtl));
+  // Bills carry no visible number any more, so Settings has no bill-numbering box; the financial-year select keeps the control style.
+  const numCtl = await page.evaluate(() => [...document.querySelectorAll("#cat-bill-start, #cat-fy-month")].map((e) => { const c = getComputedStyle(e); return { id: e.id, h: Math.round(e.getBoundingClientRect().height), r: c.borderTopLeftRadius, bg: c.backgroundColor }; }));
+  ok("eng: no bill-numbering box; financial-year select is 44px, 8px, white", numCtl.length === 1 && numCtl[0].id === "cat-fy-month" && numCtl[0].h === 44 && numCtl[0].r === "8px" && numCtl[0].bg === "rgb(255, 255, 255)", JSON.stringify(numCtl));
   const fySel = page.getByLabel("Financial year starts in");
   ok("eng: Settings has a financial-year start month (default April)", (await fySel.count()) === 1 && (await fySel.inputValue()) === "4", String(await fySel.count() && await fySel.inputValue()));
   await fySel.selectOption("10");
@@ -507,13 +509,47 @@ async function run(type) {
   await page.locator(".rs__option").filter({ hasText: /^Hold set$/ }).click();
   await page.keyboard.press("Escape");
   const rate0 = await rc.locator('input[placeholder="Rate"]').first().inputValue();
-  ok("eng: without a BS model the rate is blank (prices differ per model), with a hint to pick one", rate0 === "" && (await page.getByText("Rates are filled from Settings for the chosen BS model.").count()) === 1, JSON.stringify(rate0));
+  ok("eng: without a BS model the rate is blank (prices differ per model), with a hint to pick one", rate0 === "" && (await page.getByText("Rates are filled from Settings for the chosen BS model; items without a price take the rate you type.").count()) === 1, JSON.stringify(rate0));
   await page.getByRole("button", { name: "Save service" }).click();
   ok("eng: saving with a blank rate asks for a BS model or a rate", (await page.getByText("Choose a BS model or enter a rate").count()) === 1);
   await page.locator("#eng-bs").focus(); await page.keyboard.press("ArrowDown");
   await page.getByText("BS-3", { exact: true }).last().click();
   await page.waitForTimeout(200);
   ok("eng: choosing the BS model fills the rate from Settings (BS-3 Hold set = 500) and clears the error", (await rc.locator('input[placeholder="Rate"]').first().inputValue()) === "500" && (await page.getByText("Choose a BS model or enter a rate").count()) === 0);
+
+  // An item with no Settings price for the bill's BS model can still be picked; its rate is typed and kept.
+  await page.goto(BASE + "/engineering/dashboard/create");
+  await page.locator(".eng-svc").first().waitFor({ timeout: 10000 });
+  await page.locator("#eng-truck-no").fill("TN01NP0001");
+  await page.locator("#eng-mechanic").focus(); await page.keyboard.press("ArrowDown");
+  await page.getByText("Ramesh", { exact: true }).last().click();
+  await page.locator("#eng-bs").focus(); await page.keyboard.press("ArrowDown");
+  await page.getByText("BS-6", { exact: true }).last().click();
+  const nc = page.locator(".eng-svc").first();
+  await nc.getByText("Select type", { exact: true }).click({ force: true });
+  await page.getByText("Air Compressor", { exact: true }).last().click();
+  await nc.getByText("Select items").click({ force: true });
+  await page.locator(".rs__option").filter({ hasText: "Block bush change (no price set)" }).click();
+  await page.keyboard.press("Escape");
+  const npRate = nc.locator('input[placeholder="Rate"]').first();
+  ok("eng: an unpriced item is added with a blank rate", (await npRate.inputValue()) === "" && (await nc.locator(".eng-line-name").filter({ hasText: /^Block bush change$/ }).count()) === 1, await npRate.inputValue());
+  posted = null;
+  await page.getByRole("button", { name: "Save service" }).click();
+  ok("eng: saving asks for the unpriced item's rate", (await page.getByText("Enter a rate").count()) === 1 && !posted);
+  await npRate.fill("700");
+  await page.locator("#eng-bs").focus(); await page.keyboard.press("ArrowDown");
+  await page.getByText("BS-4", { exact: true }).last().click();
+  await page.waitForTimeout(200);
+  ok("eng: changing the BS model keeps the item; a now-priced item takes the Settings rate (BS-4 = 0)", (await nc.locator(".eng-line-name").filter({ hasText: /^Block bush change$/ }).count()) === 1 && (await npRate.inputValue()) === "0", await npRate.inputValue());
+  await page.locator("#eng-bs").focus(); await page.keyboard.press("ArrowDown");
+  await page.getByText("BS-6", { exact: true }).last().click();
+  await page.waitForTimeout(200);
+  ok("eng: back on a model without a price, the item stays with the rate on the bill", (await nc.locator(".eng-line-name").filter({ hasText: /^Block bush change$/ }).count()) === 1 && (await npRate.inputValue()) === "0");
+  await npRate.fill("700");
+  await page.getByRole("button", { name: "Save service" }).click();
+  for (let i = 0; i < 30 && !posted; i++) await page.waitForTimeout(100);
+  const npItem = posted?.services?.[0]?.items?.[0];
+  ok("eng: the unpriced item saves with the typed rate", npItem?.item === "block-bush-change" && npItem?.rate === 700 && posted?.services?.[0]?.bsModel === "bs6", JSON.stringify(posted?.services));
 
   // Button/input recipe inside the service form: inputs and dropdowns share one 8px radius, footer buttons are r8 and >= 44px.
   await page.goto(BASE + "/engineering/dashboard/create");
@@ -557,7 +593,7 @@ async function run(type) {
   await page.locator(".ui-modal input.form-control").first().waitFor({ timeout: 10000 });
   const dlg = page.getByRole("dialog", { name: /Record Payment/ });
   ok("eng: payment dialog is a named modal dialog (role + aria-modal + accessible name)", (await dlg.count()) === 1 && (await dlg.getAttribute("aria-modal")) === "true", `named dialogs=${await dlg.count()}`);
-  ok("eng: payment dialog title carries vehicle and bill no", /TN52J2622 \(Bill 802\)/.test(await dlg.innerText()) && /Net total/.test(await dlg.innerText()));
+  ok("eng: payment dialog title carries the vehicle, not the hidden bill no", /Record Payment — TN52J2622/.test(await dlg.innerText()) && !/Bill 802/.test(await dlg.innerText()) && /Net total/.test(await dlg.innerText()));
   ok("eng: payment dialog offers a payment mode choice", (await dlg.getByRole("radio").count()) === 5);
   const pm = await page.evaluate(() => {
     const g = (el) => { const c = getComputedStyle(el); return { h: Math.round(el.getBoundingClientRect().height), r: c.borderTopLeftRadius }; };
@@ -590,9 +626,9 @@ async function run(type) {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(BASE + "/settings");
   await page.locator("#settings-section").selectOption({ label: "Service Catalog" });
-  await page.locator("#cat-bill-start").waitFor({ timeout: 10000 });
-  const phoneFs = await page.evaluate(() => [...document.querySelectorAll("#cat-bill-start, #cat-fy-month")].map((e) => getComputedStyle(e).fontSize));
-  ok("eng: phone numbering/financial-year controls use 16px text", phoneFs.length === 2 && phoneFs.every((f) => f === "16px"), JSON.stringify(phoneFs));
+  await page.locator("#cat-fy-month").waitFor({ timeout: 10000 });
+  const phoneFs = await page.evaluate(() => [...document.querySelectorAll("#cat-fy-month")].map((e) => getComputedStyle(e).fontSize));
+  ok("eng: phone financial-year control uses 16px text", phoneFs.length === 1 && phoneFs.every((f) => f === "16px"), JSON.stringify(phoneFs));
   await page.setViewportSize({ width: 1300, height: 1000 });
 
   // Accessibility: the service form's text fields are programmatically labelled (visible label <-> input), not placeholder-only.
@@ -797,10 +833,29 @@ async function run(type) {
     const { readFileSync } = await import("node:fs");
     const pdfPath = await download.path();
     const raw = readFileSync(pdfPath).toString("latin1");
-    ok("eng: bill PDF is a real PDF named with the bill no.", raw.startsWith("%PDF") && /Bill-802-/.test(download.suggestedFilename()), download.suggestedFilename());
-    ok("eng: bill PDF uses the radiator layout (masthead with bill no., Billed to / Details, plain table, signatory)", /\(Bill No: 802\)/.test(raw) && /\(BILLED TO\)/.test(raw) && /\(DETAILS\)/.test(raw) && /\(Particulars\)/.test(raw) && /\(Authorised signatory\)/.test(raw), "layout markers");
-    ok("eng: bill PDF carries plate, mechanic, service group tag and totals", /TN 52 J 2622/.test(raw) && /\(Ramesh\)/.test(raw) && /\(TURBO · BS-3\)/.test(raw) && /\(Subtotal\)/.test(raw) && /\(Total\)/.test(raw) && /\(Discount\)/.test(raw), "content");
+    // The bill number and the mechanic are not printed (user request); each item line has an S.No.
+    ok("eng: bill PDF is a real PDF named by date and plate, without the bill no.", raw.startsWith("%PDF") && /^Bill-\d{4}-\d{2}-\d{2}-/.test(download.suggestedFilename()) && !/802/.test(download.suggestedFilename()), download.suggestedFilename());
+    ok("eng: bill PDF layout: Billed to, Details, S.No + Particulars table, signatory; no Bill No", !/Bill No/.test(raw) && /\(BILLED TO\)/.test(raw) && /\(DETAILS\)/.test(raw) && /\(S.No\)/.test(raw) && /\(Particulars\)/.test(raw) && /\(Authorised signatory\)/.test(raw), "layout markers");
+    ok("eng: bill PDF carries plate, group tag and totals, but not the mechanic", /TN 52 J 2622/.test(raw) && !/\(Ramesh\)/.test(raw) && !/\(Mechanic\)/.test(raw) && /\(TURBO · BS-3\)/.test(raw) && /\(Subtotal\)/.test(raw) && /\(Total\)/.test(raw) && /\(Discount\)/.test(raw), "content");
+    ok("eng: bill PDF prints the owner's name under the company name when switched on", /\(Prop: R. Kumar\)/.test(raw), "no 'Prop: R. Kumar'");
     ok("eng: bill PDF no longer prints the old mockup extras (amount in words, PHONE / WHATSAPP band label)", !/Rupees Four Thousand/.test(raw) && !/PHONE \/ WHATSAPP/.test(raw), "legacy markers absent");
+  }
+  // Print options from Settings: GST No under the address, the company-name size, and "Others" lines with an amount only.
+  {
+    const { readFileSync } = await import("node:fs");
+    const [gdl] = await Promise.all([page.waitForEvent("download", { timeout: 15000 }), page.evaluate(async () => {
+      const m = await import("/src/Components/PrintEngInvoice.ts");
+      const st = { branding: { primaryColor: "#124682" }, company: { name: "Sri Murugan Engineering Works", address: "Madurai", phone1: "98430 55555" },
+        engineering: { bsModels: [], serviceTypes: [], quickAdd: [], billStartNumber: 1, invoice: { billTitle: "CASH / CREDIT BILL", footerNote: "", showQr: false, showSignature: false, gstNo: "33ABCDE1234F1Z5", titleSize: "large" } } };
+      await m.printEngInvoice({ billNo: 812, billDate: "2026-11-13", vehicleNo: "TN52J2622", mechanic: "Ramesh",
+        services: [{ type: "pump", typeLabel: "Fuel pump", subtotal: 1800, items: [{ item: "cal", label: "Calibration", qty: 2, rate: 900, amount: 1800 }] },
+          { type: "others", typeLabel: "Others", subtotal: 650, items: [{ item: "other", label: "Others", requiresComment: true, comment: "Welding of bracket", qty: 1, rate: 650, amount: 650 }] }],
+        total: 2450, discount: 0, netTotal: 2450, amountReceived: 0, balance: 2450 }, st);
+    })]);
+    const g = readFileSync(await gdl.path()).toString("latin1");
+    ok("eng: bill PDF prints the GST No from Settings", /\(GST No: 33ABCDE1234F1Z5\)/.test(g), "GST line");
+    ok("eng: 'Large' company-name size prints the name at 21pt (17pt is medium)", / 21 Tf/.test(g) && !/ 17 Tf/.test(g), (g.match(/\/F\d+ (17|21) Tf/g) || []).join(","));
+    ok("eng: an Others line prints its amount only (no qty or rate)", (g.match(/\(Rs 650\)/g) || []).length === 1 && /\(Welding of bracket\)/.test(g), String((g.match(/\(Rs 650\)/g) || []).length));
   }
   // A new tenant has not filled in Company settings yet: the bill must not print a "?" logo or a dangling "For".
   const noNameHandler = async (route) => {
@@ -853,6 +908,11 @@ async function run(type) {
   const imgCount = (raw3.match(/\/Subtype \/Image/g) || []).length;
   ok("eng: bill PDF prints an SVG QR and a WebP signature", imgCount >= 2, `images=${imgCount}`);
   await page.unroute("http://localhost:5000/**", imgHandler);
+  // Settings › Invoice: the owner's name and the switch that prints it.
+  await page.goto(BASE + "/settings");
+  await page.getByRole("tab", { name: "Invoice" }).click();
+  await page.locator("#eng-show-owner").waitFor({ timeout: 10000 });
+  ok("eng: Settings › Invoice has the owner name and a switch to print it", (await page.locator("#setting-engineering-invoice-ownerName").inputValue()) === "R. Kumar" && (await page.locator("#eng-show-owner").isChecked()));
   // Phone layouts: bills become cards, filters collapse into a sheet, Save stays reachable on the form.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(BASE + "/engineering/billing");

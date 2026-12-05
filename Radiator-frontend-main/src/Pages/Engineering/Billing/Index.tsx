@@ -16,6 +16,8 @@ import { ConfirmDialog } from "../../../Components/ui/Modal";
 import { FilterBar, SearchInput } from "../../../Components/ui/Filters";
 import { DataList, MobileCard, Pagination, sortParams, type Column, type SortState } from "../../../Components/ui/DataList";
 import { useRemoteList } from "../../../Components/ui/useRemoteList";
+import { WaBadge } from "../../../Components/WhatsAppStatus";
+import { billPhone, useWhatsAppSend, waPhoneOk } from "../../../Utils/whatsapp";
 
 import * as XLSX from "xlsx";
 
@@ -27,6 +29,8 @@ const EngBilling = () => {
     const navigate = useNavigate();
     const { settings } = useSettings();
     const { callAlertMsg } = useAlertMsg();
+    const { enabled: waEnabled, sendBill, sendReceiptAfterPayment } = useWhatsAppSend();
+    const [waFailed, setWaFailed] = useState(false);
 
     const [busyLabel, setBusyLabel] = useState("");
     const [saving, setSaving] = useState(false);
@@ -60,17 +64,18 @@ const EngBilling = () => {
         fromDate,
         toDate,
         status: searchStatus,
+        ...(waEnabled && waFailed ? { waFailed: "1" } : {}),
     });
 
     const list = useRemoteList<EngBill>(async () => {
         const res = await getData("engbills", { params: { page: currentPage, limit, ...buildParams(), ...sortParams(sort) } });
         return { rows: res.bills || [], total: res.totalRecords || 0, totalPages: res.totalPages || 1 };
-    }, [limit, currentPage, searchText, searchMechanicName, fromDate, toDate, searchStatus, searchType, searchBs, sort], { page: currentPage, setPage: setCurrentPage });
+    }, [limit, currentPage, searchText, searchMechanicName, fromDate, toDate, searchStatus, searchType, searchBs, waFailed, sort], { page: currentPage, setPage: setCurrentPage });
 
-    const activeCount = [searchMechanicName, searchStatus, searchType, searchBs, fromDate, toDate].filter(Boolean).length + (searchText ? 1 : 0);
+    const activeCount = [searchMechanicName, searchStatus, searchType, searchBs, fromDate, toDate].filter(Boolean).length + (searchText ? 1 : 0) + (waFailed ? 1 : 0);
     const hasFilters = activeCount > 0;
     const clearFilters = () => {
-        setSearchText(""); setsearchMechanicName(""); setSearchStatus(""); setSearchType(""); setSearchBs("");
+        setSearchText(""); setsearchMechanicName(""); setSearchStatus(""); setSearchType(""); setSearchBs(""); setWaFailed(false);
         setFromDate(""); setToDate(""); setCurrentPage(1);
         setFiltersKey((k) => k + 1);
     };
@@ -106,6 +111,7 @@ const EngBilling = () => {
                 mode,
             });
             callAlertMsg(res.message || "Payment recorded", "success");
+            sendReceiptAfterPayment("engineering", paymentItem._id, res);
             setPaymentItem(null);
             await list.reload();
         } catch (err: any) {
@@ -136,7 +142,6 @@ const EngBilling = () => {
             const all = await fetchAllForExport();
             const exportData = all.map((x) => ({
                 "Date": x.billDate ? new Date(x.billDate).toLocaleDateString("en-IN") : "—",
-                "Bill No": x.billNo,
                 "Truck Number": x.vehicleNo,
                 "Lorry Address": x.lorryAddress || "",
                 "Mechanic": x.mechanic,
@@ -167,6 +172,7 @@ const EngBilling = () => {
             { label: "Edit", icon: <Icons iconName="edit" />, onClick: () => navigate(`/engineering/dashboard/edit/${o._id}`) },
             { label: "Print", icon: <Icons iconName="print" />, onClick: () => printEngInvoice(o, settings) },
             { label: "Record Payment", icon: <Icons iconName="currencyrupee" />, onClick: () => setPaymentItem(o), disabled: o.balance <= 0, reason: "Fully paid" },
+            ...(waEnabled ? [{ label: o.whatsapp ? "Resend on WhatsApp" : "Send on WhatsApp", icon: <Icons iconName="send" />, onClick: () => { void sendBill("engineering", o, { updated: false }).then(() => list.reload()); }, disabled: !waPhoneOk(billPhone(o)), reason: "No valid phone" }] : []),
             { label: "Delete", icon: <Icons iconName="delete" />, danger: true, onClick: () => setDeleteItem(o) },
         ]} />
     );
@@ -174,16 +180,16 @@ const EngBilling = () => {
     const columns: Column<EngBill>[] = [
         { key: "si", header: "SI No", className: "nowrap tabular", cell: (_o, i) => (currentPage - 1) * limit + i + 1 },
         { key: "date", sortKey: "date", header: "Date", className: "nowrap tabular", cell: (o) => fmtDate(o.billDate) },
-        { key: "bill", sortKey: "bill", header: "Bill No", className: "nowrap tabular", cell: (o) => o.billNo },
         { key: "truck", sortKey: "truck", header: labels.vehicleNo, className: "key nowrap", cell: (o) => o.vehicleNo },
         { key: "mech", sortKey: "mech", header: labels.agent, className: "text", cell: (o) => o.mechanic },
         { key: "types", header: "Types", cell: (o) => (
             <span className="d-inline-flex flex-wrap gap-1">{typeNames(o).map((t) => <Badge key={t} tone="neutral">{t}</Badge>)}</span>
         ) },
         { key: "total", sortKey: "total", header: "Total", className: "num", cell: (o) => money(o.netTotal) },
+        { key: "disc", sortKey: "disc", header: "Discount", className: "num", cell: (o) => money(o.discount || 0) },
         { key: "rec", sortKey: "rec", header: "Received", className: "num", cell: (o) => money(o.amountReceived) },
         { key: "bal", sortKey: "bal", header: "Balance", className: "num", cell: (o) => <span className={o.balance > 0 ? "t-error t-semibold" : undefined}>{money(o.balance)}</span> },
-        { key: "status", sortKey: "status", header: "Status", className: "nowrap", cell: (o) => <PaymentBadge status={o.paymentStatus} /> },
+        { key: "status", sortKey: "status", header: "Status", className: "nowrap", cell: (o) => <><PaymentBadge status={o.paymentStatus} />{waEnabled && <WaBadge wa={o.whatsapp} />}</> },
         { key: "act", header: <span className="visually-hidden">Action</span>, className: "cell-actions num", cell: (o) => rowMenu(o) },
     ];
 
@@ -201,6 +207,15 @@ const EngBilling = () => {
                 { id: "f-status", label: "Status", primary: true, node: <Selector inputId="f-status" isClearable options={ENG_STATUS} placeholder="-- All Status --" value={opt(ENG_STATUS, searchStatus)} onChange={(o: any) => setFilter(setSearchStatus)(o ? o.value : "")} /> },
                 { id: "f-type", label: "Service type", node: <Selector inputId="f-type" isClearable options={typeOptions} placeholder="-- All --" value={opt(typeOptions, searchType)} onChange={(o: any) => setFilter(setSearchType)(o ? o.value : "")} /> },
                 { id: "f-bs", label: "BS model", node: <Selector inputId="f-bs" isClearable options={bsOptions} placeholder="-- All --" value={opt(bsOptions, searchBs)} onChange={(o: any) => setFilter(setSearchBs)(o ? o.value : "")} /> },
+                ...(waEnabled ? [{
+                    id: "f-wa-failed", label: "WhatsApp", node: (
+                        <label className="form-check d-flex align-items-center gap-2 m-0" htmlFor="f-wa-failed">
+                            <input id="f-wa-failed" type="checkbox" className="form-check-input m-0" checked={waFailed}
+                                onChange={(e) => { setWaFailed(e.target.checked); setCurrentPage(1); }} />
+                            WhatsApp failed
+                        </label>
+                    ),
+                }] : []),
                 { id: "from-date", label: "From", node: <input id="from-date" type="date" className="form-control" value={fromDate} max={toDate || undefined} onChange={(e) => setFilter(setFromDate)(e.target.value)} /> },
                 { id: "to-date", label: "To", node: <input id="to-date" type="date" className="form-control" min={fromDate || undefined} value={toDate} onChange={(e) => setFilter(setToDate)(e.target.value)} /> },
             ]}
@@ -247,12 +262,13 @@ const EngBilling = () => {
                     <MobileCard
                         title={o.vehicleNo}
                         to={`/engineering/dashboard/view/${o._id}`}
-                        badge={<PaymentBadge status={o.paymentStatus} />}
+                        badge={<><PaymentBadge status={o.paymentStatus} />{waEnabled && <WaBadge wa={o.whatsapp} />}</>}
                         menu={rowMenu(o)}
-                        meta={[fmtDate(o.billDate), `Bill ${o.billNo}`, o.mechanic]}
+                        meta={[fmtDate(o.billDate), o.mechanic]}
                         meta2={typeNames(o).join(", ")}
                         amounts={[
                             { label: "Total", value: money(o.netTotal) },
+                            ...(o.discount > 0 ? [{ label: "Discount", value: money(o.discount) }] : []),
                             { label: "Received", value: money(o.amountReceived) },
                             { label: "Balance", value: money(o.balance), tone: o.balance > 0 ? "error" : undefined },
                         ]}
@@ -266,7 +282,7 @@ const EngBilling = () => {
 
             <RecordPaymentModal
                 open={!!paymentItem}
-                title={`Record Payment — ${paymentItem?.vehicleNo ?? ""} (Bill ${paymentItem?.billNo ?? ""})`}
+                title={`Record Payment — ${paymentItem?.vehicleNo ?? ""}`}
                 totalLabel="Net total"
                 total={paymentItem?.netTotal || 0}
                 received={paymentItem?.amountReceived || 0}
@@ -281,7 +297,7 @@ const EngBilling = () => {
             <ConfirmDialog
                 open={!!deleteItem}
                 title="Delete Record"
-                message={deleteItem && <>Delete bill for <span className="t-strong t-semibold">{deleteItem.vehicleNo} (Bill {deleteItem.billNo})</span>{deleteItem.billDate ? ` dated ${fmtDate(deleteItem.billDate)}` : ""}? This cannot be undone.</>}
+                message={deleteItem && <>Delete bill for <span className="t-strong t-semibold">{deleteItem.vehicleNo}</span>{deleteItem.billDate ? ` dated ${fmtDate(deleteItem.billDate)}` : ""}? This cannot be undone.</>}
                 confirmLabel="Delete"
                 busyLabel="Deleting..."
                 busy={saving}

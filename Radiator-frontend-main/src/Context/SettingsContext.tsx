@@ -3,8 +3,10 @@ import { getData } from "../Services/ApiServices";
 import { getUser, isLoggedIn, isSuperAdmin } from "../Services/Auth";
 import { applyTenantBrand, DEFAULT_ACCENT, DEFAULT_PRIMARY } from "../theme/applyTenantBrand";
 
+import { APP_NAME } from "../Constants/appName";
+
 // Generic, white-label default for the browser tab title.
-const APP_TITLE = "Radiator Management";
+const APP_TITLE = APP_NAME;
 
 export type CatalogOption = {
     label: string;
@@ -12,7 +14,28 @@ export type CatalogOption = {
     requiresComment?: boolean;
 };
 
-export type BusinessType = "radiator" | "automobile" | "engineering";
+export type BusinessType = "radiator" | "automobile" | "engineering" | "tyre";
+
+// Tyre vertical: brand → model/size, each model with a default rate for the challan form.
+export type TyreModel = { label: string; value: string; rate: number };
+export type TyreBrand = { label: string; value: string; models: TyreModel[] };
+
+export type TyreSettings = {
+    brands: TyreBrand[];
+    defaultTubeType: "tube" | "tubeless";
+    billStartNumber: number;
+    bonus: {
+        mechanicMode: "percent" | "amount";
+        mechanicPercent: number;
+        mechanicAmount: number;
+        labourMode: "percent" | "amount";
+        labourPercent: number;
+        labourAmount: number;
+        yearStartMonth: number;
+    };
+    labels: { vehicleNo: string; customer: string; agent: string; worker: string };
+    invoice: { billTitle: string; subtitle: string; footerNote: string; showQr: boolean; showSignature: boolean };
+};
 
 // Engineering vertical: a null/undefined price means the item is not offered
 // for that BS model; 0 is offered.
@@ -34,7 +57,7 @@ export type EngServiceType = {
 export type AutoPart = {
     label: string;
     value: string;
-    /** No longer shown or edited; older settings may still carry one. */
+    /** Default unit filled on the bill line when this part is picked (one of automobile.units). */
     unit?: string;
     rate: number;
 };
@@ -44,9 +67,10 @@ export type AppSettings = {
     automobile: {
         units: string[];
         parts: AutoPart[];
+        /** Rupees only: a fixed ₹ per bill for each role. */
         bonus: {
-            mechanicPercent: number;
-            labourPercent: number;
+            mechanicAmount: number;
+            labourAmount: number;
             yearStartMonth: number;
         };
         labels: {
@@ -102,19 +126,19 @@ export type AppSettings = {
     };
     bonus: {
         mechanic: {
-            /** "percent" (default): the matrix of % of service prices. "amount": a fixed ₹ per bill. */
-            mode?: "percent" | "amount";
+            /** Rupees only. "line" (default): a fixed ₹ per service line from amountMatrix. "amount": a fixed ₹ per bill. */
+            mode?: "line" | "amount" | "percent";
             amount?: number;
-            matrix: Record<string, Record<string, number>>;
-            defaultPercent: number;
+            amountMatrix?: Record<string, Record<string, number>>;
+            defaultAmount?: number;
             yearStartMonth: number;
         };
         labour: {
-            /** "amount": a fixed ₹ per bill, split equally among the bill's workers. */
-            mode?: "percent" | "amount";
+            /** "amount": a fixed ₹ per bill, split equally among the bill's workers. Otherwise ₹ per service line. */
+            mode?: "line" | "amount" | "percent";
             amount?: number;
-            matrix: Record<string, Record<string, number>>;
-            defaultPercent: number;
+            amountMatrix?: Record<string, Record<string, number>>;
+            defaultAmount?: number;
         };
     };
     engineering: {
@@ -123,14 +147,33 @@ export type AppSettings = {
         quickAdd: { type: string; item: string }[];
         billStartNumber: number;
         fyStartMonth?: number;
-        bonus?: { mechanicMode?: "percent" | "amount"; mechanicPercent: number; mechanicAmount?: number };
+        /** Rupees only: a fixed ₹ per bill. */
+        bonus?: { mechanicAmount?: number };
         invoice: {
             billTitle: string;
             footerNote: string;
             showQr: boolean;
             showSignature: boolean;
+            /** Company GST number, printed under the address. */
+            gstNo?: string;
+            /** Company-name size on the printed bill. */
+            titleSize?: "small" | "medium" | "large";
+            /** Owner's name, printed as "Prop: <name>" under the company name when showOwner is on. */
+            ownerName?: string;
+            showOwner?: boolean;
         };
     };
+    tyre: TyreSettings;
+    whatsapp: {
+        billDefaultTick: boolean;
+        receipt: boolean;
+        receiptPdf: boolean;
+        ownerSummary: boolean;
+        ownerPhone: string;
+        summaryTime: string;
+    };
+    /** Read-only: set by the super admin, never saved from here. */
+    whatsappEnabled?: boolean;
     // Salary Management — applies to every tenant regardless of businessType.
     salary: {
         payCycle: string;
@@ -149,7 +192,7 @@ export const FALLBACK_SETTINGS: AppSettings = {
     automobile: {
         units: ["pcs", "set", "L", "kg", "hrs"],
         parts: [],
-        bonus: { mechanicPercent: 0, labourPercent: 0, yearStartMonth: 4 },
+        bonus: { mechanicAmount: 0, labourAmount: 0, yearStartMonth: 4 },
         labels: {
             vehicleNo: "Vehicle Number",
             customer: "Customer Name",
@@ -173,8 +216,8 @@ export const FALLBACK_SETTINGS: AppSettings = {
     },
     invoice: { billTitle: "BILL", footerNote: "", showQr: false, showSignature: false },
     bonus: {
-        mechanic: { mode: "percent", amount: 0, matrix: {}, defaultPercent: 0, yearStartMonth: 4 },
-        labour: { mode: "percent", amount: 0, matrix: {}, defaultPercent: 0 },
+        mechanic: { mode: "line", amount: 0, amountMatrix: {}, defaultAmount: 0, yearStartMonth: 4 },
+        labour: { mode: "line", amount: 0, amountMatrix: {}, defaultAmount: 0 },
     },
     engineering: {
         bsModels: [],
@@ -182,8 +225,17 @@ export const FALLBACK_SETTINGS: AppSettings = {
         quickAdd: [],
         billStartNumber: 1,
         fyStartMonth: 4,
-        bonus: { mechanicMode: "percent", mechanicPercent: 0, mechanicAmount: 0 },
-        invoice: { billTitle: "CASH / CREDIT BILL", footerNote: "Thank you for your business", showQr: false, showSignature: false },
+        bonus: { mechanicAmount: 0 },
+        invoice: { billTitle: "CASH / CREDIT BILL", footerNote: "Thank you for your business", showQr: false, showSignature: false, gstNo: "", titleSize: "medium", ownerName: "", showOwner: false },
+    },
+    whatsapp: { billDefaultTick: false, receipt: false, receiptPdf: false, ownerSummary: false, ownerPhone: "", summaryTime: "20:00" },
+    tyre: {
+        brands: [],
+        defaultTubeType: "tube",
+        billStartNumber: 1,
+        bonus: { mechanicMode: "percent", mechanicPercent: 0, mechanicAmount: 0, labourMode: "percent", labourPercent: 0, labourAmount: 0, yearStartMonth: 4 },
+        labels: { vehicleNo: "Vehicle Number", customer: "Customer Name", agent: "Mechanic", worker: "Labour" },
+        invoice: { billTitle: "DELIVERY CHALLAN", subtitle: "Goods delivered. Not a tax invoice (no GST).", footerNote: "Goods received in good condition", showQr: false, showSignature: false },
     },
     salary: {
         payCycle: "monthly",
@@ -215,6 +267,16 @@ const SettingsContext = createContext<SettingsContextValue>({
     refreshSettings: async () => {},
 });
 
+// A label cleared in Settings falls back to its default: a blank one left fields unnamed and errors reading " is required".
+const labelsOr = <T extends Record<string, string>>(fallback: T, saved: Partial<T> | undefined): T => {
+    const out: T = { ...fallback, ...(saved || {}) };
+    (Object.keys(fallback) as (keyof T)[]).forEach((k) => {
+        const v = saved?.[k];
+        if (typeof v !== "string" || !v.trim()) out[k] = fallback[k];
+    });
+    return out;
+};
+
 export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [settings, setSettings] = useState<AppSettings>(FALLBACK_SETTINGS);
     const [loading, setLoading] = useState(true);
@@ -244,6 +306,20 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             const res = await getData("settings");
             if (res?.settings) {
                 const merged = { ...FALLBACK_SETTINGS, ...res.settings };
+                // Nested tyre blocks fall back key by key, so a partly-saved tyre block never leaves labels undefined.
+                const t = res.settings.tyre || {};
+                const ft = FALLBACK_SETTINGS.tyre;
+                merged.tyre = {
+                    ...ft, ...t,
+                    bonus: { ...ft.bonus, ...(t.bonus || {}) },
+                    labels: labelsOr(ft.labels, t.labels),
+                    invoice: { ...ft.invoice, ...(t.invoice || {}) },
+                    brands: Array.isArray(t.brands) ? t.brands : [],
+                };
+                merged.labels = labelsOr(FALLBACK_SETTINGS.labels, res.settings.labels);
+                const fa = FALLBACK_SETTINGS.automobile;
+                merged.automobile = { ...fa, ...(res.settings.automobile || {}), labels: labelsOr(fa.labels, res.settings.automobile?.labels) };
+                merged.whatsapp = { ...FALLBACK_SETTINGS.whatsapp, ...(res.settings.whatsapp || {}) };
                 setSettings(merged);
                 setLoaded(true);
                 applyBranding(merged);

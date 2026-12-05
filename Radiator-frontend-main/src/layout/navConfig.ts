@@ -18,23 +18,32 @@ const exact = (p: string) => (path: string) => path === p;
 const prefix = (...ps: string[]) => (path: string) => ps.some((p) => path === p || path.startsWith(`${p}/`));
 
 export const verticalBase = (s: AppSettings) =>
-    s.businessType === "engineering" ? "/engineering" : s.businessType === "automobile" ? "/automobile" : "/issueCounter";
+    s.businessType === "engineering" ? "/engineering" : s.businessType === "automobile" ? "/automobile" : s.businessType === "tyre" ? "/tyre" : "/issueCounter";
+
+/** The tenant's own name for workers (Settings → labels of its vertical), e.g. "Labour" or "Helper". */
+export const workerLabel = (s: AppSettings) =>
+    (s.businessType === "automobile" ? s.automobile?.labels?.worker
+        : s.businessType === "tyre" ? s.tyre?.labels?.worker : s.labels?.worker) || "Labour";
+
+/** Title of the worker bonus page and its menu entry: "<worker> Bonus" (a trailing "Name" is dropped). */
+export const workerBonusTitle = (s: AppSettings) => `${workerLabel(s).replace(/\s*Name$/i, "")} Bonus`;
 
 /** Tenant navigation per vertical (spec §3.2.4). Labels keep their current text. */
 export function tenantNav(s: AppSettings): NavGroup[] {
     const v = verticalBase(s);
     const isEngineering = s.businessType === "engineering";
-    const workerName = (s.businessType === "automobile" ? s.automobile?.labels?.worker : s.labels?.worker) || "Labour";
-    const workerBonusLabel = `${workerName.replace(/\s*Name$/i, "")} Bonus`;
+    const workerBonusLabel = workerBonusTitle(s);
 
     const menu: NavItem[] = [
         { id: "dashboard", label: "Dashboard", to: `${v}/dashboard`, icon: "grid", match: exact(`${v}/dashboard`) },
-        { id: "bills", label: "Bills", to: `${v}/billing`, icon: "receipt-text", match: prefix(`${v}/billing`, `${v}/dashboard/create`, `${v}/dashboard/view`, `${v}/dashboard/edit`) },
+        { id: "bills", label: s.businessType === "tyre" ? "Challans" : "Bills", to: `${v}/billing`, icon: "receipt-text", match: prefix(`${v}/billing`, `${v}/dashboard/create`, `${v}/dashboard/view`, `${v}/dashboard/edit`) },
     ];
-    if (s.businessType === "automobile") {
-        menu.push({ id: "inventory", label: "Inventory", to: "/automobile/inventory", icon: "package", match: exact("/automobile/inventory") });
+    if (s.businessType === "automobile" || s.businessType === "tyre") {
+        menu.push({ id: "inventory", label: "Inventory", to: `${v}/inventory`, icon: "package", match: exact(`${v}/inventory`) });
     }
-    if (!isEngineering) {
+    // A tyre shop has challans, inventory and settings only: no expenses, no bonus (its challans carry no mechanic or
+    // labour) and no salary.
+    if (!isEngineering && s.businessType !== "tyre") {
         menu.push({ id: "expenses", label: "Expenses", to: "/issueCounter/expenses", icon: "wallet", match: exact("/issueCounter/expenses") });
         menu.push({
             id: "bonus", label: "Bonus", icon: "trending-up", children: [
@@ -48,7 +57,7 @@ export function tenantNav(s: AppSettings): NavGroup[] {
                 { id: "salary-settle", label: "Settle Salary", to: "/salary/settle", match: exact("/salary/settle") },
             ],
         });
-    } else {
+    } else if (isEngineering) {
         menu.push({ id: "bonus", label: "Bonus", to: "/bonus/mechanics", icon: "trending-up", match: prefix("/bonus/mechanics") });
     }
 

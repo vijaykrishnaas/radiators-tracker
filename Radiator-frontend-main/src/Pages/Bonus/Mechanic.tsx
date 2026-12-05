@@ -23,6 +23,8 @@ import autoTable from "jspdf-autotable";
 export type BonusRecord = {
     _id?: string;
     manual?: boolean;
+    /** Tyre challans: bonus earned after an earlier part payout on the same challan (the paid row holds the rest). */
+    rest?: boolean;
     /** What a cancelled entry had paid before it was cancelled. */
     cancelledPaid?: number;
     billDate: string;
@@ -103,7 +105,7 @@ const BillsBehind = ({ row, onCancel }: { row: BonusRow; onCancel?: (rec: BonusR
                                     {rec.status === "paid" ? money(rec.paidAmount || 0)
                                         : rec.status === "cancelled" ? <s className="t-muted" title="Cancelled">{money(rec.cancelledPaid || 0)}</s> : "—"}
                                 </td>
-                                <td>{statusBadge(rec.status)}{rec.manual && <span className="d-block t-xs t-muted">Manual bonus</span>}</td>
+                                <td>{statusBadge(rec.status)}{rec.manual && <span className="d-block t-xs t-muted">Manual bonus</span>}{rec.rest && <span className="d-block t-xs t-muted">Rest of bonus</span>}</td>
                                 {onCancel && (
                                     <td className="num">
                                         {rec.status === "paid" && rec._id && (
@@ -220,12 +222,15 @@ export function BonusPage({
     };
     const confirmIssue = async () => {
         if (!issueRow) return;
+        const amt = Number(issueAmount);
+        // No amount is sent when it equals the pending figure, which the server reads as "pay it all", so a 0 or a cleared
+        // box must stop here: it used to issue the full pending bonus.
+        if (isNaN(amt) || amt <= 0) { callAlertMsg("Enter the amount paid (more than ₹0). To reduce the bonus without paying, use Edit.", "error"); return; }
         try {
             setSaving(true);
-            const amt = Number(issueAmount);
             const res = await postData("bonus/payout", {
                 type, beneficiary: issueRow.beneficiary, from, to,
-                amount: amt && amt !== issueRow.payableBonus ? amt : undefined,
+                amount: amt !== issueRow.payableBonus ? amt : undefined,
                 notes: issueNote,
             });
             callAlertMsg(res.message || "Bonus issued", "success");
@@ -501,7 +506,7 @@ export function BonusPage({
             {list.status === "ready" && rows.length > 0 && totals.accrued === 0 && (
                 <div className="mb-3">
                     <Callout tone="warning">
-                        No bonus is accruing for these jobs yet — set a bonus&nbsp;% for these services in{" "}
+                        No bonus is accruing for these jobs yet — set a bonus amount (₹) in{" "}
                         <button type="button" className="btn btn-link p-0 t-sm" style={{ minHeight: 0 }} onClick={() => navigate("/settings")}>Settings<Icons iconName="chevron-right" className="icon-14 mx-1" />Bonus</button>,
                         then click <strong>Recalculate</strong>.
                     </Callout>
