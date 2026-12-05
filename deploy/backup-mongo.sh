@@ -17,7 +17,8 @@ MONGO_URI="$(grep -E '^MONGO_URI=' "$ENV_FILE" | cut -d= -f2-)"
 mkdir -p "$BACKUP_DIR"
 STAMP="$(date +%Y-%m-%d_%H%M)"
 
-docker run --rm -v "$BACKUP_DIR":/backup mongo:7 \
+# Run as this user: the image's own user can't write to a folder in the home directory ("permission denied").
+docker run --rm --user "$(id -u):$(id -g)" -v "$BACKUP_DIR":/backup mongo:7 \
   mongodump --uri="$MONGO_URI" --archive=/backup/radiator-"$STAMP".gz --gzip
 
 # Retention: keep the newest 14
