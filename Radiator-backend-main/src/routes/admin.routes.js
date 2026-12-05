@@ -269,7 +269,7 @@ router.post("/clients/:id/backup/import", async (req, res, next) => {
     const client = await getClientById(req.params.id);
     if (!client) return res.status(404).json({ success: false, message: "Client not found" });
     const { backup, sections, update } = req.body || {};
-    const results = await importBackup(client._id, client, backup, sections, { update: update === true });
+    const results = await importBackup(client._id, client, backup, sections, { update: update !== false });
     await logAudit({
       action: "client.backup.import",
       clientId: client._id, clientCode: client.code,

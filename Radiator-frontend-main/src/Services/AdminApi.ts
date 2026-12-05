@@ -103,8 +103,7 @@ export type BackupResult = Record<string, {
 }>;
 export const getBackupSummary = (id: string) => getData(`admin/clients/${id}/backup/summary`);
 export const getBackup = (id: string, sections: BackupSection[]) => getData(`admin/clients/${id}/backup`, { params: { sections: sections.join(",") } });
-export const importBackupFile = (id: string, backup: unknown, sections: BackupSection[], update = false) =>
-    postData(`admin/clients/${id}/backup/import`, { backup, sections, update });
+export const importBackupFile = (id: string, backup: unknown, sections: BackupSection[]) => postData(`admin/clients/${id}/backup/import`, { backup, sections });
 
 // WhatsApp Business API, per client. Secrets are write-only: the server returns only a masked token.
 export type WhatsAppTemplateStatus = { status: "APPROVED" | "PENDING" | "REJECTED" | "MISSING"; reason?: string };

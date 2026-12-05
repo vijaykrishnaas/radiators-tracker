@@ -147,9 +147,9 @@ test("a bill changed on staging after the first import is updated in production;
   await onProductionDo((db) => db.collection("engbills").updateOne({ _id: first._id }, { $set: { whatsapp: { status: "sent" } } })); // a send isn't an edit
   await onStagingDo((db) => db.collection("engbills").updateOne({ _id: id }, { $set: { amountReceived: 600, paymentStatus: "Partial" } })); // paid on staging
   const again = await exportFromStaging(["bills"]);
-  const off = await importIntoProduction(again, ["bills"]);
-  assert.deepEqual([off.bills.updated, off.bills.alreadyThere], [0, 1], "without the update option nothing changes");
-  const on = await importIntoProduction(again, ["bills"], { update: true });
+  const off = await importIntoProduction(again, ["bills"], { update: false });
+  assert.deepEqual([off.bills.updated, off.bills.alreadyThere], [0, 1], "with updating switched off nothing changes");
+  const on = await importIntoProduction(again, ["bills"]);
   assert.equal(on.bills.updated, 1);
   const now = prodBills().find((b) => b.importedBillNo === 5);
   assert.deepEqual([now.amountReceived, now.paymentStatus, now.billNo, now.whatsapp.status, String(now.clientId)], [600, "Partial", 41, "sent", String(PRD)]);
@@ -207,4 +207,37 @@ test("a bill deleted on staging stays in production (nothing is ever deleted by 
   await onStagingDo((db) => db.collection("engbills").deleteOne({ _id: id }));
   await importIntoProduction(await exportFromStaging(["bills"]), ["bills"], { update: true });
   assert.equal(prodBills().length, 1);
+});
+
+test("the settings merge leaves WhatsApp alone (each environment sets up its own)", () => {
+  const { merged } = mergeSettings(
+    { _id: PRD, whatsapp: { ownerPhone: "", receipt: false } },
+    { _id: STG, whatsapp: { ownerPhone: "9876500000", receipt: true, ownerSummary: true } },
+  );
+  assert.deepEqual(merged.whatsapp, { ownerPhone: "", receipt: false });
+});
+
+test("images into a company that never opened its settings: full default settings first, then the image links", async () => {
+  assets.set(`qrcodes:${STG}`, { buffer: Buffer.from("PNG-qr"), contentType: "image/png" });
+  const backup = await exportFromStaging(["images"]);
+  const r = await importIntoProduction(backup, ["images"]);
+  assert.equal(r.images.added, 1);
+  const s = await fakeDb.collection("settings").findOne({ _id: PRD });
+  assert.match(s.company.qrUrl, /^\/public\/clients\/smew\/qr\?v=\d+$/);
+  assert.ok(s.invoice && s.labels && Array.isArray(s.mechanics), "the defaults are there, not just the image link");
+});
+
+test("a record imported before changes were tracked gets its mark when it still matches, so later changes come through", async () => {
+  const id = await stagingBill();
+  await importIntoProduction(await exportFromStaging(["bills"]), ["bills"]);
+  onProduction();
+  const [p] = bills(PRD);
+  await fakeDb.collection("engbills").replaceOne({ _id: p._id }, Object.fromEntries(Object.entries(p).filter(([k]) => k !== "importHash"))); // as imported by the old release
+  const r1 = await importIntoProduction(await exportFromStaging(["bills"]), ["bills"]);
+  assert.equal(r1.bills.alreadyThere, 1);
+  assert.ok(prodBills()[0].importHash, "marked now");
+  await onStagingDo((db) => db.collection("engbills").updateOne({ _id: id }, { $set: { amountReceived: 250 } }));
+  const r2 = await importIntoProduction(await exportFromStaging(["bills"]), ["bills"]);
+  assert.equal(r2.bills.updated, 1);
+  assert.equal(prodBills()[0].amountReceived, 250);
 });

@@ -3,6 +3,7 @@ import { BSON } from "mongodb";
 import { connectDB } from "../config/db.js";
 import { assertClientId, toClientId } from "../utils/tenant.js";
 import { readAsset, saveAsset, findAssetFile } from "./logo.dao.js";
+import { getSettings } from "./settings.dao.js";
 
 const { EJSON } = BSON;
 
@@ -157,13 +158,15 @@ export function fingerprint(doc) {
 // already here (same id, or same name) gains only the fields it is missing (e.g. a price for another BS model);
 // blank fields are filled. Image links, the company type and the id are left alone.
 const SKIP_SETTINGS = new Set(["_id", "businessType", "logoUrl", "qrUrl", "signatureUrl", "loginBgUrl"]);
+// WhatsApp is set up separately in each environment (owner number, which messages go out): never merged.
+const SKIP_TOP = new Set(["whatsapp"]);
 const isPlain = (v) => v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Date) && !(v instanceof BSON.ObjectId);
 const isEmpty = (v) => v === undefined || (typeof v === "string" && v.trim() === "");
 const entryKey = (e) => (isPlain(e) ? (e.value != null ? `v:${e.value}` : e.label != null ? `l:${nameKey(e.label)}` : `j:${stable(e)}`) : `s:${nameKey(e)}`);
 
 function mergeInto(target, source, path, changes) {
   for (const [k, sv] of Object.entries(source || {})) {
-    if (SKIP_SETTINGS.has(k)) continue;
+    if (SKIP_SETTINGS.has(k) || (!path && SKIP_TOP.has(k))) continue;
     const at = path ? `${path}.${k}` : k;
     const tv = target[k];
     if (isEmpty(tv)) {
@@ -203,9 +206,9 @@ export function mergeSettings(target, source) {
 }
 
 /**
- * Brings a backup's records into a company. New records are added; a record already here is left alone, or, with
- * `update` on, replaced by the file's version when the file changed it since it was imported AND nobody changed it
- * here (one changed in both places is kept as it is here and reported). Nothing is ever deleted.
+ * Brings a backup's records into a company. New records are added. A record already here is replaced by the file's
+ * version only when the file changed it since it was imported AND nobody changed it here; one changed in both places
+ * is kept as it is here and reported. Nothing is ever deleted. (`update: false` only adds.)
  *
  * Restoring into the SAME company keeps every number as it was. Moving into ANOTHER company (e.g. a company's
  * staging data into its production company, which already has bills of its own):
@@ -217,7 +220,7 @@ export function mergeSettings(target, source) {
  *  - settings are merged: this company's values are kept and what it lacks is added (see mergeSettings);
  *  - images are added where the company has none of that kind; its own are kept.
  */
-export async function importBackup(clientId, client, backup, sections, { update = false } = {}) {
+export async function importBackup(clientId, client, backup, sections, { update = true } = {}) {
   assertClientId(clientId);
   const cid = toClientId(clientId);
   describeBackup(backup);
@@ -252,7 +255,6 @@ export async function importBackup(clientId, client, backup, sections, { update 
     const r = { added: 0, alreadyThere: 0, otherCompany: 0, renumbered: 0, matched: 0, updated: 0, keptHere: 0, conflicts: 0, merged: [] };
 
     if (key === "images") {
-      const settingsDoc = await db.collection("settings").findOne({ _id: cid });
       const links = {};
       for (const img of Array.isArray(backup.data?.images) ? backup.data.images : []) {
         const def = IMAGES.find((i) => i.bucket === img?.bucket);
@@ -265,8 +267,11 @@ export async function importBackup(clientId, client, backup, sections, { update 
         r.added += 1;
       }
       if (Object.keys(links).length) {
-        if (settingsDoc) await db.collection("settings").updateOne({ _id: cid }, { $set: { company: { ...(settingsDoc.company || {}), ...Object.fromEntries(Object.entries(links).map(([k, v]) => [k.slice(8), v])) } } });
-        else await db.collection("settings").insertOne({ _id: cid, businessType: toType, company: Object.fromEntries(Object.entries(links).map(([k, v]) => [k.slice(8), v])) });
+        // A company that never opened its settings gets the full defaults first (getSettings creates them).
+        const settingsDoc = await getSettings(cid);
+        const company = { ...(settingsDoc?.company || {}) };
+        for (const [k, v] of Object.entries(links)) company[k.slice("company.".length)] = v;
+        await db.collection("settings").updateOne({ _id: cid }, { $set: { company } });
       }
       results[key] = { label: BACKUP_SECTIONS[key].label, ...r };
       continue;
@@ -306,14 +311,26 @@ export async function importBackup(clientId, client, backup, sections, { update 
 
       // Records not yet in the database (by id) are added; one already here may be brought up to date (see above).
       const fresh = [];
-      for (const doc of docs) {
-        if (!doc || !doc._id) continue;
-        const existing = await c.findOne({ _id: doc._id });
+      const withIds = docs.filter((d) => d && d._id);
+      const found = new Map();
+      // One look-up per collection (in slices, so a big company never builds one huge query).
+      for (let i = 0; i < withIds.length; i += 500) {
+        const ids = withIds.slice(i, i + 500).map((d) => d._id);
+        for (const e of await c.find({ _id: { $in: ids } }).toArray()) found.set(String(e._id), e);
+      }
+      for (const doc of withIds) {
+        const existing = found.get(String(doc._id));
         if (!existing) { fresh.push(doc); continue; }
         if (String(existing.clientId) !== String(cid)) { r.otherCompany += 1; continue; }
         const incoming = fingerprint(doc);
         const here = fingerprint(existing);
-        if (incoming === here) { r.alreadyThere += 1; continue; }
+        if (incoming === here) {
+          // Same content as the file: from now on later changes in the file can be brought in (records imported
+          // before changes were tracked get their mark here).
+          if (!existing.importHash && !sameCompany) await c.updateOne({ _id: existing._id, clientId: cid }, { $set: { importHash: incoming } });
+          r.alreadyThere += 1;
+          continue;
+        }
         // Imported before changes were tracked, or one of this company's own records: can't tell which side changed.
         if (!update || !existing.importHash) { r.alreadyThere += 1; continue; }
         const changedHere = here !== existing.importHash;

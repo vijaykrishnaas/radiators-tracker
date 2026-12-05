@@ -59,7 +59,7 @@ await page.route("http://localhost:5000/**", async (route) => {
   if (m) return run(async () => {
     const { backup: file, sections, update } = req.postDataJSON();
     lastImport = { sections, update };
-    const r = await backup.importBackup(m[1], byId(m[1]), file, sections, { update: update === true });
+    const r = await backup.importBackup(m[1], byId(m[1]), file, sections, { update: update !== false });
     const added = Object.values(r).reduce((n, x) => n + x.added, 0);
     return { success: true, message: `${added} records added`, results: r };
   });
@@ -124,7 +124,7 @@ await page.getByRole("radio", { name: "Import" }).click();
 await page.getByRole("dialog").locator('input[type="file"]').setInputFiles(file);
 await page.getByText("smew-backup").first().waitFor({ timeout: 10000 });
 await page.getByRole("button", { name: "Import", exact: true }).click();
-await page.getByText(/added/).last().waitFor({ timeout: 10000 });
+await page.getByText(/Bills and challans: \d+ added/).waitFor({ timeout: 10000 });
 const after = await dialogText();
 ok("admin: import adds only the missing bill and reports what was already there", /Bills and challans: 1 added, 1 already here Stock/.test(after) && /Expenses: 0 added, 1 already here/.test(after), after.slice(-260));
 ok("admin: the restored bill is back in the company", (await fakeDb.collection("engbills").find({ clientId: A }).toArray()).length === 2);
@@ -153,7 +153,7 @@ await page.getByText(/Bills and challans: 2 added/).waitFor({ timeout: 10000 });
 const moved = (await fakeDb.collection("engbills").find({ clientId: B }).toArray()).map((b) => [b.billNo, b.vehicleNo, b.importedBillNo ?? null]).sort((x, y) => x[0] - y[0]);
 ok("admin: staging bills moved into production get numbers after production's own", JSON.stringify(moved) === JSON.stringify([[1, "PROD1", null], [2, "TN52J2622", 1], [3, "TN01AB1234", 2]]), JSON.stringify(moved));
 ok("admin: … and the dialog says they were renumbered", /given new numbers after this company's last bill/.test(await dialogText()));
-ok("admin: 'Update records that changed in the file' is ticked by default and sent with the import", await page.locator("#bk-update").isChecked() && lastImport?.update === true, JSON.stringify(lastImport));
+ok("admin: the import screen has no extra option to choose (updating is always safe)", (await page.locator("#bk-update").count()) === 0 && lastImport?.update === undefined, JSON.stringify(lastImport));
 await page.keyboard.press("Escape");
 
 // ---- The same staging company exports again after a bill changed there: production's copy is brought up to date ----

@@ -78,8 +78,6 @@ export default function BackupModal({ client, onClose }: { client: ClientRow; on
     const [file, setFile] = useState<FileInfo | null>(null);
     const [fileError, setFileError] = useState("");
     const [results, setResults] = useState<BackupResult | null>(null);
-    // Bring records the file changed since they were imported up to date (records changed here are never overwritten).
-    const [update, setUpdate] = useState(true);
     const fileRef = useRef<HTMLInputElement>(null);
 
     useEffect(() => {
@@ -137,7 +135,7 @@ export default function BackupModal({ client, onClose }: { client: ClientRow; on
         if (!sections.length) { callAlertMsg("Choose at least one section", "error"); return; }
         setBusy(true);
         try {
-            const res: any = await importBackupFile(client._id, file.backup, sections, update);
+            const res: any = await importBackupFile(client._id, file.backup, sections);
             setResults(res.results);
             callAlertMsg(res.message || "Imported", "success");
             getBackupSummary(client._id).then((r: any) => setCounts(r.sections)).catch(() => {});
@@ -184,12 +182,16 @@ export default function BackupModal({ client, onClose }: { client: ClientRow; on
 
                 {mode === "import" && (
                     <>
-                        <p className="t-sm t-muted m-0">
-                            Adds the records from a backup file to <strong className="t-strong">{client.name}</strong>; nothing is ever deleted.
-                            From another company (e.g. staging), bills are numbered after this company's last bill, employees with the same name are
-                            treated as the same person, settings are merged (this company's own values are kept, what it lacks is added), and
-                            images are added only where this company has none.
-                        </p>
+                        <div className="t-sm t-muted d-grid gap-1">
+                            <p className="m-0">Brings the records from a backup file into <strong className="t-strong">{client.name}</strong>. You can import the same company's newer file again at any time:</p>
+                            <ul className="m-0 ps-3">
+                                <li>new records are added; bills from another company get numbers after this company's last bill;</li>
+                                <li>a record that changed in the file since it was imported is updated, unless it was also changed here: changes made here are never overwritten;</li>
+                                <li>settings: what this company lacks (mechanics, catalog items, prices…) is added, its own values are kept;</li>
+                                <li>images are added only where this company has none;</li>
+                                <li>nothing is ever deleted.</li>
+                            </ul>
+                        </div>
                         <input ref={fileRef} type="file" accept="application/json,.json" className="d-none" tabIndex={-1} aria-hidden="true" onChange={onFile} />
                         <button type="button" className="btn btn-secondary justify-self-start" onClick={() => fileRef.current?.click()} disabled={busy}>
                             {file ? "Choose another file" : "Choose backup file"}
@@ -208,13 +210,7 @@ export default function BackupModal({ client, onClose }: { client: ClientRow; on
                                     </Callout>
                                 )}
                                 <SectionList counts={file.counts} picked={picked} toggle={toggle} idPrefix="bk-in" locked={otherType ? TYPE_BOUND : []} />
-                                <label className="form-check d-flex align-items-start gap-2 m-0" htmlFor="bk-update">
-                                    <input id="bk-update" type="checkbox" className="form-check-input m-0 mt-1" checked={update} onChange={(e) => setUpdate(e.target.checked)} />
-                                    <span>
-                                        Update records that changed in the file since they were imported
-                                        <span className="d-block t-sm t-muted">A record changed here since its import is never overwritten; one changed in both places is listed and kept as it is here.</span>
-                                    </span>
-                                </label>
+
                             </>
                         )}
                         {results && (
