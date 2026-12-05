@@ -4,7 +4,7 @@
 #
 # Setup on the EC2 instance (uses the mongodump bundled in the mongo image):
 #   crontab -e
-#   30 2 * * * /home/ubuntu/codebase/deploy/backup-mongo.sh >> /home/ubuntu/backup.log 2>&1
+#   30 2 * * * bash /home/ubuntu/codebase/deploy/backup-mongo.sh >> /home/ubuntu/backup.log 2>&1
 set -euo pipefail
 
 BACKUP_DIR="${BACKUP_DIR:-$HOME/mongo-backups}"

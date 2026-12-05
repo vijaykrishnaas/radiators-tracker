@@ -80,7 +80,7 @@ request — DNS must already point at the instance).
 chmod +x ~/codebase/deploy/backup-mongo.sh
 crontab -e
 # add:
-30 2 * * * /home/ubuntu/codebase/deploy/backup-mongo.sh >> /home/ubuntu/backup.log 2>&1
+30 2 * * * bash /home/ubuntu/codebase/deploy/backup-mongo.sh >> /home/ubuntu/backup.log 2>&1
 ```
 
 ## 3. Netlify frontend (once, ~10 min)
